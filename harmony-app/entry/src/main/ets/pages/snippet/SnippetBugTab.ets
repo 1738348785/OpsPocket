@@ -1,0 +1,354 @@
+import { router } from '@kit.ArkUI';
+import { AppColors, PAGE_SIZE, Routes, SNIPPET_CATEGORIES, SnippetRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { copyToClipboard, delayMs, showToast } from '../../common/Utils';
+import { CommandBugDao } from '../../database/CommandBugDao';
+import { PrefsHelper } from '../../database/PrefsHelper';
+import { BugStatus, CommandBugItem, EntryKind } from '../../model/CommandBugModel';
+import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
+
+@Component
+export struct SnippetBugTab {
+  @Prop @Watch('onTickChanged') refreshTick: number = 0;
+
+  @State currentKind: EntryKind = 'macro';
+  @State selectedCategory: string = '全部';
+  @State items: CommandBugItem[] = [];
+  @State isLoading: boolean = true;
+  @State isRefreshing: boolean = false;
+  @State hasError: boolean = false;
+  @State errorMsg: string = '';
+  @State hasMore: boolean = true;
+  @State offsetCount: number = 0;
+
+  aboutToAppear(): void {
+    this.loadInitial();
+  }
+
+  onTickChanged(): void {
+    this.loadInitial();
+  }
+
+  async loadInitial(): Promise<void> {
+    this.isLoading = true;
+    this.hasError = false;
+    try {
+      const simError: boolean = await PrefsHelper.getInstance().getSimulateLoadError();
+      await delayMs(180);
+      if (simError) {
+        this.hasError = true;
+        this.errorMsg = '模拟加载失败已触发，请点击重试或关闭个人中心测试开关。';
+        return;
+      }
+      const rows: CommandBugItem[] = await CommandBugDao.queryPage(
+        this.currentKind,
+        this.selectedCategory,
+        0,
+        PAGE_SIZE
+      );
+      this.items = rows;
+      this.offsetCount = rows.length;
+      this.hasMore = rows.length === PAGE_SIZE;
+    } catch (err) {
+      this.hasError = true;
+      this.errorMsg = `查询知识库异常: ${JSON.stringify(err)}`;
+    } finally {
+      this.isLoading = false;
+      this.isRefreshing = false;
+    }
+  }
+
+  async loadMore(): Promise<void> {
+    if (!this.hasMore || this.isLoading) {
+      return;
+    }
+    try {
+      const more: CommandBugItem[] = await CommandBugDao.queryPage(
+        this.currentKind,
+        this.selectedCategory,
+        this.offsetCount,
+        PAGE_SIZE
+      );
+      if (more.length === 0) {
+        this.hasMore = false;
+        return;
+      }
+      const merged: CommandBugItem[] = [];
+      for (let i = 0; i < this.items.length; i++) {
+        merged.push(this.items[i]);
+      }
+      for (let i = 0; i < more.length; i++) {
+        merged.push(more[i]);
+      }
+      this.items = merged;
+      this.offsetCount = merged.length;
+      this.hasMore = more.length === PAGE_SIZE;
+    } catch (_err) {
+      showToast('加载更多失败');
+    }
+  }
+
+  @Builder
+  SwipeDeleteAction(item: CommandBugItem) {
+    Button('删除')
+      .backgroundColor(AppColors.DANGER)
+      .fontColor(Color.White)
+      .height('100%')
+      .width(70)
+      .onClick(async () => {
+        await CommandBugDao.deleteById(item.id);
+        showToast('已删除记录');
+        await this.loadInitial();
+      })
+  }
+
+  build() {
+    Column() {
+      // Header
+      Row({ space: 8 }) {
+        Text('指令与排错库')
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppColors.TEXT_PRIMARY)
+          .layoutWeight(1)
+
+        Button('搜索')
+          .height(34)
+          .fontSize(12)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_PRIMARY)
+          .onClick(() => {
+            router.pushUrl({ url: Routes.GLOBAL_SEARCH });
+          })
+
+        Button('+ 新建')
+          .height(34)
+          .fontSize(12)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .onClick(() => {
+            const routeParams: SnippetRouteParams = { kind: this.currentKind };
+            router.pushUrl({
+              url: Routes.SNIPPET_DETAIL,
+              params: routeParams
+            });
+          })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 14, bottom: 10 })
+      .backgroundColor(AppColors.BG_CARD)
+
+      // Kind Segmented Switch
+      Row({ space: 8 }) {
+        Button('运维指令宏')
+          .layoutWeight(1)
+          .height(36)
+          .fontSize(13)
+          .backgroundColor(this.currentKind === 'macro' ? AppColors.PRIMARY : AppColors.BG_CARD)
+          .fontColor(this.currentKind === 'macro' ? Color.White : AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            this.currentKind = 'macro';
+            this.loadInitial();
+          })
+
+        Button('排错踩坑日志')
+          .layoutWeight(1)
+          .height(36)
+          .fontSize(13)
+          .backgroundColor(this.currentKind === 'bug' ? AppColors.PRIMARY : AppColors.BG_CARD)
+          .fontColor(this.currentKind === 'bug' ? Color.White : AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            this.currentKind = 'bug';
+            this.loadInitial();
+          })
+      }
+      .padding({ left: 14, right: 14, top: 10, bottom: 4 })
+
+      // Category filter pills
+      Scroll() {
+        Row({ space: 8 }) {
+          ForEach(SNIPPET_CATEGORIES, (cat: string) => {
+            Text(cat)
+              .fontSize(12)
+              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+              .borderRadius(14)
+              .backgroundColor(this.selectedCategory === cat ? AppColors.PRIMARY_LIGHT : AppColors.BG_CARD)
+              .fontColor(this.selectedCategory === cat ? AppColors.PRIMARY : AppColors.TEXT_SECONDARY)
+              .onClick(() => {
+                this.selectedCategory = cat;
+                this.loadInitial();
+              })
+          }, (cat: string) => cat)
+        }
+        .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
+
+      if (this.isLoading && !this.isRefreshing) {
+        LoadingStateView({ message: '正在加载知识库...' })
+      } else if (this.hasError) {
+        ErrorRetryView({
+          message: this.errorMsg,
+          onRetry: () => {
+            this.loadInitial();
+          }
+        })
+      } else {
+        Refresh({ refreshing: $$this.isRefreshing }) {
+          if (this.items.length === 0) {
+            List() {
+              ListItem() {
+                EmptyStateView({
+                  title: '该分类下暂无记录',
+                  subtitle: '可切换分类或点击右上角「+ 新建」录入常用命令与排错经验',
+                  actionLabel: '新建条目',
+                  onAction: () => {
+                    const routeParams: SnippetRouteParams = { kind: this.currentKind };
+                    router.pushUrl({
+                      url: Routes.SNIPPET_DETAIL,
+                      params: routeParams
+                    });
+                  }
+                })
+              }
+            }
+            .width('100%')
+            .height('100%')
+          } else {
+            List({ space: 10 }) {
+              ForEach(this.items, (item: CommandBugItem) => {
+                ListItem() {
+                  Column({ space: 8 }) {
+                    Row({ space: 8 }) {
+                      Text(item.category)
+                        .fontSize(11)
+                        .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                        .borderRadius(6)
+                        .backgroundColor(AppColors.PRIMARY_LIGHT)
+                        .fontColor(AppColors.PRIMARY)
+
+                      Text(item.title)
+                        .fontSize(15)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(AppColors.TEXT_PRIMARY)
+                        .layoutWeight(1)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                      if (item.kind === 'bug') {
+                        Text(item.status === 'resolved' ? '已解决' : '排查中')
+                          .fontSize(11)
+                          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                          .borderRadius(10)
+                          .backgroundColor(item.status === 'resolved' ? AppColors.SUCCESS_BG : AppColors.WARNING_BG)
+                          .fontColor(item.status === 'resolved' ? AppColors.SUCCESS : AppColors.WARNING)
+                          .onClick(async () => {
+                            const nextStatus: BugStatus = item.status === 'resolved' ? 'open' : 'resolved';
+                            await CommandBugDao.toggleStatus(item.id, nextStatus);
+                            showToast(nextStatus === 'resolved' ? '已标记为已解决' : '已切换为排查中');
+                            await this.loadInitial();
+                          })
+                      }
+                    }
+
+                    Text(item.commandText)
+                      .width('100%')
+                      .padding(8)
+                      .fontSize(12)
+                      .fontFamily('monospace')
+                      .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+                      .backgroundColor(AppColors.BG_TERMINAL)
+                      .borderRadius(8)
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                    if (item.note !== '') {
+                      Text(item.note)
+                        .fontSize(12)
+                        .fontColor(AppColors.TEXT_SECONDARY)
+                        .maxLines(2)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    }
+
+                    Row({ space: 8 }) {
+                      Button('复制')
+                        .height(30)
+                        .fontSize(11)
+                        .backgroundColor(AppColors.BG_PAGE)
+                        .fontColor(AppColors.TEXT_PRIMARY)
+                        .onClick(() => {
+                          copyToClipboard(item.commandText, '命令已复制');
+                        })
+
+                      Button('发往终端')
+                        .height(30)
+                        .fontSize(11)
+                        .backgroundColor(AppColors.PRIMARY_LIGHT)
+                        .fontColor(AppColors.PRIMARY)
+                        .onClick(() => {
+                          const routeParams: TerminalRouteParams = { initialCommand: item.commandText };
+                          router.pushUrl({
+                            url: Routes.TERMINAL,
+                            params: routeParams
+                          });
+                        })
+
+                      Blank()
+
+                      Text(item.isFavorite ? '★ 已收藏' : '☆ 收藏')
+                        .fontSize(12)
+                        .fontColor(item.isFavorite ? AppColors.WARNING : AppColors.TEXT_MUTED)
+                        .onClick(async () => {
+                          await CommandBugDao.toggleFavorite(item.id, !item.isFavorite);
+                          showToast(item.isFavorite ? '已取消收藏' : '已加入收藏');
+                          await this.loadInitial();
+                        })
+                    }
+                    .width('100%')
+                  }
+                  .width('100%')
+                  .padding(14)
+                  .backgroundColor(AppColors.BG_CARD)
+                  .borderRadius(12)
+                  .alignItems(HorizontalAlign.Start)
+                  .onClick(() => {
+                    const routeParams: SnippetRouteParams = { id: item.id, kind: item.kind };
+                    router.pushUrl({
+                      url: Routes.SNIPPET_DETAIL,
+                      params: routeParams
+                    });
+                  })
+                }
+                .swipeAction({ end: this.SwipeDeleteAction(item) })
+              }, (item: CommandBugItem) => `${item.id}_${item.updatedAt}_${item.status}_${item.isFavorite}`)
+
+              ListItem() {
+                Text(this.hasMore ? '上拉触底加载更多...' : '— 已加载全部条目 —')
+                  .width('100%')
+                  .textAlign(TextAlign.Center)
+                  .fontSize(12)
+                  .fontColor(AppColors.TEXT_MUTED)
+                  .padding({ top: 10, bottom: 18 })
+              }
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .padding({ left: 14, right: 14 })
+            .onReachEnd(() => {
+              this.loadMore();
+            })
+          }
+        }
+        .layoutWeight(1)
+        .onRefreshing(() => {
+          this.isRefreshing = true;
+          this.loadInitial();
+        })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(AppColors.BG_PAGE)
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "OpsPocket AI Terminal & DevOps Toolbox"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "OpsPocket Main Ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "OpsPocket"
+    }
+  ]
+}

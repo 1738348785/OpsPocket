@@ -1,0 +1,84 @@
+export class AppColors {
+  static readonly PRIMARY: string = '#0A59F7';
+  static readonly PRIMARY_LIGHT: string = '#EBF2FF';
+  static readonly CYAN: string = '#0284C7';
+  static readonly BG_PAGE: string = '#F3F5F9';
+  static readonly BG_CARD: string = '#FFFFFF';
+  static readonly BG_TERMINAL: string = '#0F172A';
+  static readonly BG_TERMINAL_BAR: string = '#1E293B';
+  static readonly TEXT_PRIMARY: string = '#0F172A';
+  static readonly TEXT_SECONDARY: string = '#475569';
+  static readonly TEXT_MUTED: string = '#94A3B8';
+  static readonly TEXT_TERMINAL: string = '#E2E8F0';
+  static readonly TEXT_TERMINAL_CYAN: string = '#38BDF8';
+  static readonly TEXT_TERMINAL_GREEN: string = '#4ADE80';
+  static readonly SUCCESS: string = '#16A34A';
+  static readonly SUCCESS_BG: string = '#DCFCE7';
+  static readonly WARNING: string = '#D97706';
+  static readonly WARNING_BG: string = '#FEF3C7';
+  static readonly DANGER: string = '#DC2626';
+  static readonly DANGER_BG: string = '#FEE2E2';
+  static readonly BORDER: string = '#E2E8F0';
+}
+
+export class Routes {
+  static readonly INDEX: string = 'pages/Index';
+  static readonly TERMINAL: string = 'pages/host/TerminalPage';
+  static readonly SFTP: string = 'pages/host/SftpPage';
+  static readonly MODEL_CONFIG: string = 'pages/agent/ModelConfigPage';
+  static readonly SNIPPET_DETAIL: string = 'pages/snippet/SnippetDetailPage';
+  static readonly GLOBAL_SEARCH: string = 'pages/snippet/GlobalSearchPage';
+  static readonly NET_PROBE: string = 'pages/tools/NetProbePage';
+  static readonly OPS_CALC: string = 'pages/tools/OpsCalcPage';
+}
+
+export interface TerminalRouteParams {
+  hostId?: number;
+  initialCommand?: string;
+}
+
+export interface SftpRouteParams {
+  hostId?: number;
+}
+
+export interface SnippetRouteParams {
+  id?: number;
+  kind?: string;
+}
+
+export interface ProbeRouteParams {
+  host?: string;
+  port?: number;
+}
+
+export interface CalcRouteParams {
+  tab?: number;
+}
+
+export const HOST_GROUPS: string[] = ['全部', '仿真沙箱', '云服务器', '实验室'];
+export const SNIPPET_CATEGORIES: string[] = ['全部', 'Linux', 'Docker', 'Git', 'Nginx', 'ArkTS'];
+export const QUICK_COMMANDS: string[] = [
+  'ls -la',
+  'df -h',
+  'free -m',
+  'ps aux',
+  'docker ps',
+  'systemctl status nginx',
+  'cat /var/log/nginx/error.log',
+  'clear'
+];
+
+export const DANGEROUS_PATTERNS: string[] = [
+  'rm -rf',
+  'rm -fr',
+  'mkfs',
+  'dd if=',
+  'shutdown',
+  'reboot',
+  'poweroff',
+  'chmod -r 777 /',
+  ':(){',
+  '> /dev/sd'
+];
+
+export const PAGE_SIZE: number = 6;

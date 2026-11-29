@@ -1,0 +1,599 @@
+import { AppColors } from '../common/Constants';
+import { HostItem, HostMode, createDefaultHost } from '../model/HostModel';
+import { ModelProfileItem, ProfileInfo } from '../model/AgentModel';
+import { showToast } from '../common/Utils';
+
+@CustomDialog
+export struct HostEditDialog {
+  controller: CustomDialogController;
+  initialHost: HostItem = createDefaultHost();
+  isEdit: boolean = false;
+  onConfirm: (saved: HostItem) => void = () => {};
+
+  @State draftName: string = '';
+  @State draftMode: HostMode = 'ssh';
+  @State draftHost: string = '';
+  @State draftPort: string = '22';
+  @State draftUser: string = 'root';
+  @State draftPass: string = '';
+  @State draftGroup: string = '云服务器';
+  @State draftRemark: string = '';
+
+  aboutToAppear(): void {
+    // Copy into local draft state so Cancel never mutates source data
+    this.draftName = this.initialHost.name;
+    this.draftMode = this.initialHost.mode;
+    this.draftHost = this.initialHost.host;
+    this.draftPort = this.initialHost.port > 0 ? `${this.initialHost.port}` : '22';
+    this.draftUser = this.initialHost.username;
+    this.draftPass = this.initialHost.password;
+    this.draftGroup = this.initialHost.groupName;
+    this.draftRemark = this.initialHost.remark;
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      Text(this.isEdit ? '编辑主机节点' : '新增主机节点')
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.TEXT_PRIMARY)
+
+      Row({ space: 8 }) {
+        Button('SSH 远程')
+          .layoutWeight(1)
+          .height(34)
+          .fontSize(13)
+          .backgroundColor(this.draftMode === 'ssh' ? AppColors.PRIMARY : AppColors.BG_PAGE)
+          .fontColor(this.draftMode === 'ssh' ? Color.White : AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            this.draftMode = 'ssh';
+            if (this.draftGroup === '仿真沙箱') {
+              this.draftGroup = '云服务器';
+            }
+          })
+        Button('本地沙箱')
+          .layoutWeight(1)
+          .height(34)
+          .fontSize(13)
+          .backgroundColor(this.draftMode === 'sandbox' ? AppColors.PRIMARY : AppColors.BG_PAGE)
+          .fontColor(this.draftMode === 'sandbox' ? Color.White : AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            this.draftMode = 'sandbox';
+            this.draftGroup = '仿真沙箱';
+            if (this.draftHost.trim() === '') {
+              this.draftHost = '127.0.0.1';
+            }
+          })
+      }
+
+      TextInput({ placeholder: '节点名称（如 aliyun-ecs）', text: this.draftName })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftName = val;
+        })
+
+      Row({ space: 8 }) {
+        TextInput({ placeholder: 'IP / 域名', text: this.draftHost })
+          .layoutWeight(3)
+          .height(40)
+          .onChange((val: string) => {
+            this.draftHost = val;
+          })
+        TextInput({ placeholder: '端口', text: this.draftPort })
+          .layoutWeight(1)
+          .height(40)
+          .type(InputType.Number)
+          .onChange((val: string) => {
+            this.draftPort = val;
+          })
+      }
+
+      Row({ space: 8 }) {
+        TextInput({ placeholder: '用户名', text: this.draftUser })
+          .layoutWeight(1)
+          .height(40)
+          .onChange((val: string) => {
+            this.draftUser = val;
+          })
+        TextInput({ placeholder: '密码（沙箱可空）', text: this.draftPass })
+          .layoutWeight(1)
+          .height(40)
+          .type(InputType.Password)
+          .onChange((val: string) => {
+            this.draftPass = val;
+          })
+      }
+
+      Row({ space: 6 }) {
+        ForEach(['云服务器', '实验室', '仿真沙箱'], (grp: string) => {
+          Text(grp)
+            .fontSize(12)
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .borderRadius(14)
+            .backgroundColor(this.draftGroup === grp ? AppColors.PRIMARY_LIGHT : AppColors.BG_PAGE)
+            .fontColor(this.draftGroup === grp ? AppColors.PRIMARY : AppColors.TEXT_SECONDARY)
+            .onClick(() => {
+              this.draftGroup = grp;
+            })
+        }, (grp: string) => grp)
+      }
+      .width('100%')
+
+      TextInput({ placeholder: '用途备注', text: this.draftRemark })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftRemark = val;
+        })
+
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            this.controller.close();
+          })
+        Button('保存')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .enabled(this.draftName.trim() !== '' && this.draftHost.trim() !== '')
+          .onClick(() => {
+            const portNum: number = parseInt(this.draftPort, 10);
+            const result: HostItem = {
+              id: this.initialHost.id,
+              name: this.draftName.trim(),
+              mode: this.draftMode,
+              host: this.draftHost.trim(),
+              port: isNaN(portNum) || portNum <= 0 ? 22 : portNum,
+              username: this.draftUser.trim() === '' ? 'root' : this.draftUser.trim(),
+              password: this.draftPass,
+              groupName: this.draftGroup,
+              remark: this.draftRemark.trim(),
+              isPinned: this.initialHost.isPinned,
+              updatedAt: Date.now()
+            };
+            this.onConfirm(result);
+            this.controller.close();
+          })
+      }
+      .margin({ top: 4 })
+    }
+    .padding(18)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct TextFileEditDialog {
+  controller: CustomDialogController;
+  filePath: string = '';
+  initialContent: string = '';
+  onSave: (newContent: string) => void = () => {};
+  onDiagnose: (content: string) => void = () => {};
+
+  @State draftContent: string = '';
+
+  aboutToAppear(): void {
+    this.draftContent = this.initialContent;
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      Text('在线查看 / 编辑文件')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.TEXT_PRIMARY)
+      Text(this.filePath)
+        .fontSize(12)
+        .fontColor(AppColors.CYAN)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+      TextArea({ text: this.draftContent })
+        .height(240)
+        .fontSize(12)
+        .fontFamily('monospace')
+        .backgroundColor(AppColors.BG_TERMINAL)
+        .fontColor(AppColors.TEXT_TERMINAL)
+        .borderRadius(10)
+        .onChange((val: string) => {
+          this.draftContent = val;
+        })
+
+      Button('一键发给 AI 诊断此日志/配置')
+        .width('100%')
+        .height(36)
+        .fontSize(13)
+        .backgroundColor(AppColors.PRIMARY_LIGHT)
+        .fontColor(AppColors.PRIMARY)
+        .onClick(() => {
+          this.controller.close();
+          this.onDiagnose(this.draftContent);
+        })
+
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            showToast('已取消，原文件未修改');
+            this.controller.close();
+          })
+        Button('保存写回')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .onClick(() => {
+            this.onSave(this.draftContent);
+            this.controller.close();
+          })
+      }
+    }
+    .padding(18)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct QuickNoteDialog {
+  controller: CustomDialogController;
+  initialCategory: string = 'Linux';
+  initialCommand: string = '';
+  initialNote: string = '';
+  onConfirm: (category: string, commandText: string, note: string) => void = () => {};
+
+  @State draftCategory: string = 'Linux';
+  @State draftCommand: string = '';
+  @State draftNote: string = '';
+
+  aboutToAppear(): void {
+    this.draftCategory = this.initialCategory;
+    this.draftCommand = this.initialCommand;
+    this.draftNote = this.initialNote;
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      Text('编辑指令与复盘备注')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.TEXT_PRIMARY)
+
+      Row({ space: 6 }) {
+        ForEach(['Linux', 'Docker', 'Git', 'Nginx', 'ArkTS'], (cat: string) => {
+          Text(cat)
+            .fontSize(12)
+            .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+            .borderRadius(12)
+            .backgroundColor(this.draftCategory === cat ? AppColors.PRIMARY : AppColors.BG_PAGE)
+            .fontColor(this.draftCategory === cat ? Color.White : AppColors.TEXT_SECONDARY)
+            .onClick(() => {
+              this.draftCategory = cat;
+            })
+        }, (cat: string) => cat)
+      }
+
+      TextInput({ placeholder: '核心命令', text: this.draftCommand })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftCommand = val;
+        })
+
+      TextArea({ placeholder: '复盘说明 / 根因备注', text: this.draftNote })
+        .height(100)
+        .onChange((val: string) => {
+          this.draftNote = val;
+        })
+
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            showToast('已取消，原记录保持不变');
+            this.controller.close();
+          })
+        Button('保存修改')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .enabled(this.draftCommand.trim() !== '')
+          .onClick(() => {
+            this.onConfirm(this.draftCategory, this.draftCommand.trim(), this.draftNote.trim());
+            this.controller.close();
+          })
+      }
+    }
+    .padding(18)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct ProfileEditDialog {
+  controller: CustomDialogController;
+  initialProfile: ProfileInfo = {
+    name: '',
+    role: '',
+    githubUser: '',
+    githubUrl: '',
+    repoUrl: ''
+  };
+  onConfirm: (updated: ProfileInfo) => void = () => {};
+
+  @State draftName: string = '';
+  @State draftRole: string = '';
+  @State draftGithubUser: string = '';
+  @State draftGithubUrl: string = '';
+  @State draftRepoUrl: string = '';
+
+  aboutToAppear(): void {
+    this.draftName = this.initialProfile.name;
+    this.draftRole = this.initialProfile.role;
+    this.draftGithubUser = this.initialProfile.githubUser;
+    this.draftGithubUrl = this.initialProfile.githubUrl;
+    this.draftRepoUrl = this.initialProfile.repoUrl;
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      Text('编辑开发者 GitHub 名片')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.TEXT_PRIMARY)
+
+      TextInput({ placeholder: '昵称 / 姓名', text: this.draftName })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftName = val;
+        })
+      TextInput({ placeholder: '技术方向 / 签名', text: this.draftRole })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftRole = val;
+        })
+      TextInput({ placeholder: 'GitHub 用户名', text: this.draftGithubUser })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftGithubUser = val;
+        })
+      TextInput({ placeholder: 'GitHub 主页 URL', text: this.draftGithubUrl })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftGithubUrl = val;
+        })
+      TextInput({ placeholder: '开源仓库 URL', text: this.draftRepoUrl })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftRepoUrl = val;
+        })
+
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            this.controller.close();
+          })
+        Button('保存')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .enabled(this.draftName.trim() !== '')
+          .onClick(() => {
+            this.onConfirm({
+              name: this.draftName.trim(),
+              role: this.draftRole.trim(),
+              githubUser: this.draftGithubUser.trim(),
+              githubUrl: this.draftGithubUrl.trim(),
+              repoUrl: this.draftRepoUrl.trim()
+            });
+            this.controller.close();
+          })
+      }
+    }
+    .padding(18)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct ModelProfileDialog {
+  controller: CustomDialogController;
+  initialModel: ModelProfileItem = {
+    id: '',
+    name: '',
+    provider: '',
+    baseUrl: '',
+    apiKey: '',
+    modelName: '',
+    temperature: 0.3
+  };
+  onConfirm: (updated: ModelProfileItem) => void = () => {};
+
+  @State draftName: string = '';
+  @State draftBaseUrl: string = '';
+  @State draftApiKey: string = '';
+  @State draftModelName: string = '';
+
+  aboutToAppear(): void {
+    this.draftName = this.initialModel.name;
+    this.draftBaseUrl = this.initialModel.baseUrl;
+    this.draftApiKey = this.initialModel.apiKey;
+    this.draftModelName = this.initialModel.modelName;
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      Text('编辑模型 API 配置')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.TEXT_PRIMARY)
+
+      TextInput({ placeholder: '配置显示名称', text: this.draftName })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftName = val;
+        })
+      TextInput({ placeholder: 'Base URL (OpenAI 兼容)', text: this.draftBaseUrl })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftBaseUrl = val;
+        })
+      TextInput({ placeholder: '模型标识 (如 deepseek-chat)', text: this.draftModelName })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftModelName = val;
+        })
+      TextInput({ placeholder: 'API Key（仅保存在本地 Preferences）', text: this.draftApiKey })
+        .height(40)
+        .type(InputType.Password)
+        .onChange((val: string) => {
+          this.draftApiKey = val;
+        })
+
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            this.controller.close();
+          })
+        Button('保存')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .enabled(this.draftName.trim() !== '' && this.draftBaseUrl.trim() !== '' && this.draftModelName.trim() !== '')
+          .onClick(() => {
+            this.onConfirm({
+              id: this.initialModel.id,
+              name: this.draftName.trim(),
+              provider: this.initialModel.provider,
+              baseUrl: this.draftBaseUrl.trim(),
+              apiKey: this.draftApiKey.trim(),
+              modelName: this.draftModelName.trim(),
+              temperature: this.initialModel.temperature
+            });
+            this.controller.close();
+          })
+      }
+    }
+    .padding(18)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct DangerCommandDialog {
+  controller: CustomDialogController;
+  commandText: string = '';
+  reason: string = '';
+  onConfirmExecute: () => void = () => {};
+
+  build() {
+    Column({ space: 12 }) {
+      Text('高危指令安全拦截')
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.DANGER)
+      Text(this.reason)
+        .fontSize(13)
+        .fontColor(AppColors.TEXT_PRIMARY)
+      Text(this.commandText)
+        .width('100%')
+        .padding(10)
+        .fontSize(13)
+        .fontFamily('monospace')
+        .fontColor('#FCA5A5')
+        .backgroundColor(AppColors.BG_TERMINAL)
+        .borderRadius(8)
+
+      Row({ space: 10 }) {
+        Button('取消拦截')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            this.controller.close();
+          })
+        Button('确认执行')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.DANGER)
+          .fontColor(Color.White)
+          .onClick(() => {
+            this.onConfirmExecute();
+            this.controller.close();
+          })
+      }
+    }
+    .padding(18)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct MkdirDialog {
+  controller: CustomDialogController;
+  onConfirm: (dirName: string) => void = () => {};
+  @State draftDir: string = '';
+
+  build() {
+    Column({ space: 12 }) {
+      Text('新建远程目录')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.TEXT_PRIMARY)
+      TextInput({ placeholder: '输入目录名称（如 logs_backup）', text: this.draftDir })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftDir = val;
+        })
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            this.controller.close();
+          })
+        Button('创建')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .enabled(this.draftDir.trim() !== '')
+          .onClick(() => {
+            this.onConfirm(this.draftDir.trim());
+            this.controller.close();
+          })
+      }
+    }
+    .padding(18)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(16)
+  }
+}

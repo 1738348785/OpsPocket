@@ -1,0 +1,340 @@
+import { router } from '@kit.ArkUI';
+import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
+import { copyToClipboard, formatTimestamp, showToast } from '../../common/Utils';
+import { CommandBugDao } from '../../database/CommandBugDao';
+import { BugStatus, CommandBugItem, EntryKind, createDefaultCommandBug } from '../../model/CommandBugModel';
+import { QuickNoteDialog } from '../../components/EditConfirmDialog';
+
+interface SnippetDetailParams {
+  id?: number;
+  kind?: EntryKind;
+}
+
+@Entry
+@Component
+struct SnippetDetailPage {
+  @State isCreateMode: boolean = true;
+  @State item: CommandBugItem = createDefaultCommandBug('macro');
+  @State titleInput: string = '';
+  @State categoryInput: string = 'Linux';
+  @State commandInput: string = '';
+  @State noteInput: string = '';
+  @State isSaving: boolean = false;
+
+  private quickDialog: CustomDialogController | null = null;
+
+  async aboutToAppear(): Promise<void> {
+    const rawParams: Object | undefined = router.getParams();
+    let itemId: number = 0;
+    let kind: EntryKind = 'macro';
+    if (rawParams !== undefined) {
+      const p: SnippetDetailParams = rawParams as SnippetDetailParams;
+      if (p.id !== undefined) {
+        itemId = p.id;
+      }
+      if (p.kind !== undefined) {
+        kind = p.kind;
+      }
+    }
+
+    if (itemId > 0) {
+      const found: CommandBugItem | null = await CommandBugDao.getById(itemId);
+      if (found !== null) {
+        this.isCreateMode = false;
+        this.item = found;
+        this.titleInput = found.title;
+        this.categoryInput = found.category;
+        this.commandInput = found.commandText;
+        this.noteInput = found.note;
+        return;
+      }
+    }
+    this.isCreateMode = true;
+    this.item = createDefaultCommandBug(kind);
+  }
+
+  private openQuickEditDialog(): void {
+    this.quickDialog = new CustomDialogController({
+      builder: QuickNoteDialog({
+        initialCategory: this.item.category,
+        initialCommand: this.item.commandText,
+        initialNote: this.item.note,
+        onConfirm: async (cat: string, cmd: string, note: string) => {
+          const updated: CommandBugItem = {
+            id: this.item.id,
+            kind: this.item.kind,
+            title: this.item.title,
+            category: cat,
+            commandText: cmd,
+            note: note,
+            status: this.item.status,
+            isFavorite: this.item.isFavorite,
+            updatedAt: Date.now()
+          };
+          await CommandBugDao.update(updated);
+          this.item = updated;
+          this.categoryInput = cat;
+          this.commandInput = cmd;
+          this.noteInput = note;
+          showToast('修改已保存至 RdbStore');
+        }
+      }),
+      autoCancel: true
+    });
+    this.quickDialog.open();
+  }
+
+  private async saveNewEntry(): Promise<void> {
+    if (this.titleInput.trim() === '' || this.commandInput.trim() === '' || this.isSaving) {
+      return;
+    }
+    this.isSaving = true;
+    try {
+      const newItem: CommandBugItem = {
+        id: 0,
+        kind: this.item.kind,
+        title: this.titleInput.trim(),
+        category: this.categoryInput,
+        commandText: this.commandInput.trim(),
+        note: this.noteInput.trim(),
+        status: this.item.kind === 'bug' ? 'open' : 'resolved',
+        isFavorite: false,
+        updatedAt: Date.now()
+      };
+      await CommandBugDao.insert(newItem);
+      showToast('新增成功，已持久化到本地数据库');
+      router.back();
+    } finally {
+      this.isSaving = false;
+    }
+  }
+
+  build() {
+    Column() {
+      Row({ space: 8 }) {
+        Button('返回')
+          .height(34)
+          .fontSize(12)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_PRIMARY)
+          .onClick(() => {
+            router.back();
+          })
+
+        Text(this.isCreateMode
+          ? (this.item.kind === 'bug' ? '新建排错日志' : '新建运维指令')
+          : '条目详情与编辑')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppColors.TEXT_PRIMARY)
+          .layoutWeight(1)
+
+        if (!this.isCreateMode) {
+          Button('删除')
+            .height(34)
+            .fontSize(12)
+            .backgroundColor(AppColors.DANGER_BG)
+            .fontColor(AppColors.DANGER)
+            .onClick(async () => {
+              await CommandBugDao.deleteById(this.item.id);
+              showToast('已删除该条记录');
+              router.back();
+            })
+        }
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 10 })
+      .backgroundColor(AppColors.BG_CARD)
+
+      Scroll() {
+        Column({ space: 14 }) {
+          if (this.isCreateMode) {
+            // Create Form
+            Column({ space: 12 }) {
+              Row({ space: 8 }) {
+                Button('运维指令宏')
+                  .layoutWeight(1)
+                  .height(34)
+                  .fontSize(12)
+                  .backgroundColor(this.item.kind === 'macro' ? AppColors.PRIMARY : AppColors.BG_PAGE)
+                  .fontColor(this.item.kind === 'macro' ? Color.White : AppColors.TEXT_SECONDARY)
+                  .onClick(() => {
+                    this.item.kind = 'macro';
+                  })
+                Button('排错踩坑日志')
+                  .layoutWeight(1)
+                  .height(34)
+                  .fontSize(12)
+                  .backgroundColor(this.item.kind === 'bug' ? AppColors.PRIMARY : AppColors.BG_PAGE)
+                  .fontColor(this.item.kind === 'bug' ? Color.White : AppColors.TEXT_SECONDARY)
+                  .onClick(() => {
+                    this.item.kind = 'bug';
+                  })
+              }
+
+              TextInput({ placeholder: '标题（必填，例如：排查 8080 端口占用）', text: this.titleInput })
+                .height(42)
+                .onChange((val: string) => {
+                  this.titleInput = val;
+                })
+
+              Row({ space: 6 }) {
+                ForEach(['Linux', 'Docker', 'Git', 'Nginx', 'ArkTS'], (cat: string) => {
+                  Text(cat)
+                    .fontSize(12)
+                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                    .borderRadius(12)
+                    .backgroundColor(this.categoryInput === cat ? AppColors.PRIMARY : AppColors.BG_PAGE)
+                    .fontColor(this.categoryInput === cat ? Color.White : AppColors.TEXT_SECONDARY)
+                    .onClick(() => {
+                      this.categoryInput = cat;
+                    })
+                }, (cat: string) => cat)
+              }
+
+              TextArea({ placeholder: '核心命令 / 修复脚本（必填）', text: this.commandInput })
+                .height(110)
+                .fontFamily('monospace')
+                .fontSize(13)
+                .onChange((val: string) => {
+                  this.commandInput = val;
+                })
+
+              TextArea({ placeholder: '现象、根因分析与注意事项（选填）', text: this.noteInput })
+                .height(100)
+                .fontSize(13)
+                .onChange((val: string) => {
+                  this.noteInput = val;
+                })
+
+              Button(this.isSaving ? '正在保存...' : '保存到本地数据库')
+                .width('100%')
+                .height(42)
+                .fontSize(14)
+                .backgroundColor(AppColors.PRIMARY)
+                .fontColor(Color.White)
+                .enabled(!this.isSaving && this.titleInput.trim() !== '' && this.commandInput.trim() !== '')
+                .onClick(() => {
+                  this.saveNewEntry();
+                })
+            }
+            .width('100%')
+            .padding(16)
+            .backgroundColor(AppColors.BG_CARD)
+            .borderRadius(14)
+            .alignItems(HorizontalAlign.Start)
+          } else {
+            // Detail View
+            Column({ space: 12 }) {
+              Row({ space: 8 }) {
+                Text(this.item.category)
+                  .fontSize(12)
+                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                  .borderRadius(8)
+                  .backgroundColor(AppColors.PRIMARY_LIGHT)
+                  .fontColor(AppColors.PRIMARY)
+                if (this.item.kind === 'bug') {
+                  Text(this.item.status === 'resolved' ? '已解决' : '排查中')
+                    .fontSize(12)
+                    .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                    .borderRadius(8)
+                    .backgroundColor(this.item.status === 'resolved' ? AppColors.SUCCESS_BG : AppColors.WARNING_BG)
+                    .fontColor(this.item.status === 'resolved' ? AppColors.SUCCESS : AppColors.WARNING)
+                    .onClick(async () => {
+                      const nextStatus: BugStatus = this.item.status === 'resolved' ? 'open' : 'resolved';
+                      await CommandBugDao.toggleStatus(this.item.id, nextStatus);
+                      const refreshed: CommandBugItem | null = await CommandBugDao.getById(this.item.id);
+                      if (refreshed !== null) {
+                        this.item = refreshed;
+                      }
+                      showToast('状态已切换');
+                    })
+                }
+              }
+
+              Text(this.item.title)
+                .fontSize(18)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(AppColors.TEXT_PRIMARY)
+
+              Text(`最近更新：${formatTimestamp(this.item.updatedAt)}`)
+                .fontSize(11)
+                .fontColor(AppColors.TEXT_MUTED)
+
+              Text(this.item.commandText)
+                .width('100%')
+                .padding(14)
+                .fontSize(13)
+                .fontFamily('monospace')
+                .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+                .backgroundColor(AppColors.BG_TERMINAL)
+                .borderRadius(10)
+
+              Column({ space: 6 }) {
+                Text('复盘说明与根因备注')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(AppColors.TEXT_PRIMARY)
+                Text(this.item.note !== '' ? this.item.note : '暂无备注，可点击下方弹窗补充')
+                  .fontSize(13)
+                  .lineHeight(20)
+                  .fontColor(AppColors.TEXT_SECONDARY)
+              }
+              .width('100%')
+              .padding(12)
+              .backgroundColor(AppColors.BG_PAGE)
+              .borderRadius(10)
+              .alignItems(HorizontalAlign.Start)
+
+              Row({ space: 8 }) {
+                Button('复制命令')
+                  .layoutWeight(1)
+                  .height(38)
+                  .fontSize(13)
+                  .backgroundColor(AppColors.BG_PAGE)
+                  .fontColor(AppColors.TEXT_PRIMARY)
+                  .onClick(() => {
+                    copyToClipboard(this.item.commandText, '已复制命令');
+                  })
+
+                Button('弹窗编辑备注')
+                  .layoutWeight(1)
+                  .height(38)
+                  .fontSize(13)
+                  .backgroundColor(AppColors.PRIMARY_LIGHT)
+                  .fontColor(AppColors.PRIMARY)
+                  .onClick(() => {
+                    this.openQuickEditDialog();
+                  })
+              }
+
+              Button('带入终端立即执行')
+                .width('100%')
+                .height(40)
+                .fontSize(14)
+                .backgroundColor(AppColors.PRIMARY)
+                .fontColor(Color.White)
+                .onClick(() => {
+                  const routeParams: TerminalRouteParams = { initialCommand: this.item.commandText };
+                  router.pushUrl({
+                    url: Routes.TERMINAL,
+                    params: routeParams
+                  });
+                })
+            }
+            .width('100%')
+            .padding(16)
+            .backgroundColor(AppColors.BG_CARD)
+            .borderRadius(14)
+            .alignItems(HorizontalAlign.Start)
+          }
+        }
+        .padding(14)
+      }
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(AppColors.BG_PAGE)
+  }
+}

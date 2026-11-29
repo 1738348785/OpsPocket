@@ -1,0 +1,441 @@
+import { router } from '@kit.ArkUI';
+import { AppColors, QUICK_COMMANDS, Routes, SftpRouteParams } from '../../common/Constants';
+import { copyToClipboard, isDangerousCommand, showToast } from '../../common/Utils';
+import { HostDao } from '../../database/HostDao';
+import { PrefsHelper } from '../../database/PrefsHelper';
+import { CommandBugDao } from '../../database/CommandBugDao';
+import { HostItem, createDefaultHost } from '../../model/HostModel';
+import { AgentReply, AgentService } from '../../services/AgentService';
+import { ITerminalTransport } from '../../services/ITerminalTransport';
+import { MockShellTransport } from '../../services/MockShellTransport';
+import { WsSshTransport } from '../../services/WsSshTransport';
+import { DangerCommandDialog } from '../../components/EditConfirmDialog';
+
+interface TerminalParams {
+  hostId?: number;
+  initialCommand?: string;
+}
+
+@Entry
+@Component
+struct TerminalPage {
+  @State host: HostItem = createDefaultHost();
+  @State lines: string[] = [];
+  @State cmdInput: string = '';
+  @State statusLabel: string = '正在连接...';
+  @State isConnected: boolean = false;
+  @State fontSize: number = 13;
+  @State showCopilot: boolean = false;
+  @State aiPrompt: string = '';
+  @State aiThinking: boolean = false;
+  @State aiAnswer: string = '';
+  @State aiCommand: string = '';
+  @State pendingDangerCmd: string = '';
+
+  private transport: ITerminalTransport = new MockShellTransport();
+  private scroller: Scroller = new Scroller();
+  private dangerDialog: CustomDialogController | null = null;
+
+  async aboutToAppear(): Promise<void> {
+    this.fontSize = await PrefsHelper.getInstance().getTerminalFontSize();
+    const rawParams: Object | undefined = router.getParams();
+    let hostId: number = 0;
+    let initialCmd: string = '';
+    if (rawParams !== undefined) {
+      const p: TerminalParams = rawParams as TerminalParams;
+      if (p.hostId !== undefined) {
+        hostId = p.hostId;
+      }
+      if (p.initialCommand !== undefined) {
+        initialCmd = p.initialCommand;
+      }
+    }
+
+    let found: HostItem | null = hostId > 0 ? await HostDao.getById(hostId) : null;
+    if (found === null) {
+      const list: HostItem[] = await HostDao.queryPage('全部', 0, 1);
+      if (list.length > 0) {
+        found = list[0];
+      }
+    }
+    if (found !== null) {
+      this.host = found;
+    } else {
+      this.host = {
+        id: 1,
+        name: 'sandbox-web-01',
+        mode: 'sandbox',
+        host: '127.0.0.1',
+        port: 22,
+        username: 'ops',
+        password: '',
+        groupName: '仿真沙箱',
+        remark: '',
+        isPinned: true,
+        updatedAt: Date.now()
+      };
+    }
+
+    await this.connectHost();
+    if (initialCmd !== '') {
+      this.cmdInput = initialCmd;
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.transport.disconnect();
+  }
+
+  private appendOutput(text: string): void {
+    const newLines: string[] = text.split('\n');
+    const merged: string[] = [];
+    for (let i = 0; i < this.lines.length; i++) {
+      merged.push(this.lines[i]);
+    }
+    for (let i = 0; i < newLines.length; i++) {
+      if (i === newLines.length - 1 && newLines[i] === '') {
+        continue;
+      }
+      merged.push(newLines[i]);
+    }
+    this.lines = merged.slice(-200);
+    setTimeout(() => {
+      this.scroller.scrollEdge(Edge.Bottom);
+    }, 40);
+  }
+
+  private async connectHost(): Promise<void> {
+    await this.transport.disconnect();
+    const runMode: string = await PrefsHelper.getInstance().getRunMode();
+    if (this.host.mode === 'ssh' && runMode === 'live') {
+      this.transport = new WsSshTransport();
+    } else {
+      this.transport = new MockShellTransport();
+      if (this.host.mode === 'ssh') {
+        this.appendOutput('[提示] 当前处于离线沙箱模式，如需真实 SSH 请在「我的」切为联机模式并启动 ssh-bridge。\n');
+      }
+    }
+
+    await this.transport.connect(this.host, {
+      onOutput: (text: string) => {
+        this.appendOutput(text);
+      },
+      onStatusChange: (connected: boolean, label: string) => {
+        this.isConnected = connected;
+        this.statusLabel = label;
+      },
+      onError: (msg: string) => {
+        this.appendOutput(`[ERROR] ${msg}\n`);
+        showToast(msg);
+      }
+    });
+  }
+
+  private executeCommand(rawCmd: string): void {
+    const cmd: string = rawCmd.trim();
+    if (cmd === '') {
+      return;
+    }
+    if (cmd === 'clear') {
+      this.lines = [];
+      this.cmdInput = '';
+      return;
+    }
+    const dangerReason: string = isDangerousCommand(cmd);
+    if (dangerReason !== '') {
+      this.pendingDangerCmd = cmd;
+      this.dangerDialog = new CustomDialogController({
+        builder: DangerCommandDialog({
+          commandText: cmd,
+          reason: dangerReason,
+          onConfirmExecute: () => {
+            this.forceRunCommand(this.pendingDangerCmd);
+          }
+        }),
+        autoCancel: true
+      });
+      this.dangerDialog.open();
+      return;
+    }
+    this.forceRunCommand(cmd);
+  }
+
+  private forceRunCommand(cmd: string): void {
+    this.appendOutput(`${this.host.username}@${this.host.name}:${this.transport.getCwd()}$ ${cmd}`);
+    this.cmdInput = '';
+    this.transport.sendCommand(cmd);
+  }
+
+  private async runAiCopilot(customPrompt: string): Promise<void> {
+    if (this.aiThinking) {
+      return;
+    }
+    this.aiThinking = true;
+    this.showCopilot = true;
+    const tailLog: string = this.lines.slice(-25).join('\n');
+    const reply: AgentReply = await AgentService.askAgent(customPrompt, tailLog);
+    this.aiThinking = false;
+    if (!reply.ok) {
+      this.aiAnswer = `诊断失败：${reply.errorMessage}`;
+      this.aiCommand = '';
+      return;
+    }
+    this.aiAnswer = reply.content;
+    this.aiCommand = reply.suggestedCommand;
+  }
+
+  build() {
+    Column() {
+      // Dark Terminal Header
+      Row({ space: 8 }) {
+        Button('返回')
+          .height(32)
+          .fontSize(12)
+          .backgroundColor(AppColors.BG_TERMINAL_BAR)
+          .fontColor(AppColors.TEXT_TERMINAL)
+          .onClick(() => {
+            router.back();
+          })
+
+        Column({ space: 1 }) {
+          Text(this.host.name)
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Color.White)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(`${this.isConnected ? '● ' : '○ '}${this.statusLabel}`)
+            .fontSize(11)
+            .fontColor(this.isConnected ? AppColors.TEXT_TERMINAL_GREEN : AppColors.WARNING)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Button('SFTP')
+          .height(32)
+          .fontSize(12)
+          .backgroundColor(AppColors.BG_TERMINAL_BAR)
+          .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+          .onClick(() => {
+            const routeParams: SftpRouteParams = { hostId: this.host.id };
+            router.pushUrl({
+              url: Routes.SFTP,
+              params: routeParams
+            });
+          })
+
+        Button('AI诊断')
+          .height(32)
+          .fontSize(12)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .onClick(() => {
+            this.runAiCopilot('请根据当前终端最近输出诊断报错原因并给出修复命令');
+          })
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .backgroundColor(AppColors.BG_TERMINAL_BAR)
+
+      // Terminal Output Area
+      Scroll(this.scroller) {
+        Column({ space: 3 }) {
+          ForEach(this.lines, (line: string, idx: number) => {
+            Text(line)
+              .width('100%')
+              .fontSize(this.fontSize)
+              .fontFamily('monospace')
+              .fontColor(
+                line.includes('[ERROR]') || line.includes('failed') || line.includes('98%')
+                  ? '#FCA5A5'
+                  : (line.includes('[OK]') || line.includes('active (running)')
+                    ? AppColors.TEXT_TERMINAL_GREEN
+                    : AppColors.TEXT_TERMINAL)
+              )
+              .textAlign(TextAlign.Start)
+          }, (line: string, idx: number) => `${idx}_${line.length}`)
+        }
+        .width('100%')
+        .padding(12)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .layoutWeight(1)
+      .backgroundColor(AppColors.BG_TERMINAL)
+      .align(Alignment.TopStart)
+
+      // Quick command bar
+      Scroll() {
+        Row({ space: 6 }) {
+          ForEach(QUICK_COMMANDS, (qCmd: string) => {
+            Text(qCmd)
+              .fontSize(11)
+              .fontFamily('monospace')
+              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+              .borderRadius(8)
+              .backgroundColor(AppColors.BG_TERMINAL_BAR)
+              .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+              .onClick(() => {
+                this.executeCommand(qCmd);
+              })
+          }, (qCmd: string) => qCmd)
+        }
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
+      .backgroundColor('#162033')
+
+      // Collapsible AI Copilot Drawer
+      if (this.showCopilot) {
+        Column({ space: 8 }) {
+          Row() {
+            Text('AI 终端副驾驶')
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(AppColors.TEXT_PRIMARY)
+              .layoutWeight(1)
+            Text('收起')
+              .fontSize(12)
+              .fontColor(AppColors.PRIMARY)
+              .onClick(() => {
+                this.showCopilot = false;
+              })
+          }
+
+          Row({ space: 6 }) {
+            TextInput({ placeholder: '用中文描述你想执行的操作（如：查8080端口）', text: this.aiPrompt })
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .onChange((val: string) => {
+                this.aiPrompt = val;
+              })
+            Button(this.aiThinking ? '分析中' : '生成')
+              .height(36)
+              .fontSize(12)
+              .enabled(!this.aiThinking && this.aiPrompt.trim() !== '')
+              .backgroundColor(AppColors.PRIMARY)
+              .fontColor(Color.White)
+              .onClick(() => {
+                this.runAiCopilot(this.aiPrompt.trim());
+              })
+          }
+
+          if (this.aiThinking) {
+            Row({ space: 8 }) {
+              LoadingProgress().width(20).height(20).color(AppColors.PRIMARY)
+              Text('AI 正在分析终端上下文...').fontSize(12).fontColor(AppColors.TEXT_SECONDARY)
+            }
+          } else if (this.aiAnswer !== '') {
+            Scroll() {
+              Text(this.aiAnswer)
+                .fontSize(12)
+                .fontColor(AppColors.TEXT_PRIMARY)
+                .width('100%')
+            }
+            .constraintSize({ maxHeight: 110 })
+
+            if (this.aiCommand !== '') {
+              Row({ space: 6 }) {
+                Text(this.aiCommand)
+                  .layoutWeight(1)
+                  .fontSize(12)
+                  .fontFamily('monospace')
+                  .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+                  .padding(8)
+                  .backgroundColor(AppColors.BG_TERMINAL)
+                  .borderRadius(6)
+                  .maxLines(2)
+
+                Button('执行')
+                  .height(32)
+                  .fontSize(12)
+                  .backgroundColor(AppColors.SUCCESS)
+                  .fontColor(Color.White)
+                  .onClick(() => {
+                    this.executeCommand(this.aiCommand);
+                  })
+
+                Button('归档')
+                  .height(32)
+                  .fontSize(12)
+                  .backgroundColor(AppColors.PRIMARY_LIGHT)
+                  .fontColor(AppColors.PRIMARY)
+                  .onClick(async () => {
+                    await CommandBugDao.insert({
+                      id: 0,
+                      kind: 'bug',
+                      title: `终端排错记录 (${this.host.name})`,
+                      category: 'Linux',
+                      commandText: this.aiCommand,
+                      note: this.aiAnswer,
+                      status: 'resolved',
+                      isFavorite: true,
+                      updatedAt: Date.now()
+                    });
+                    showToast('已归档到「指令 -> 排错日志」');
+                  })
+              }
+            }
+          }
+        }
+        .width('100%')
+        .padding(12)
+        .backgroundColor(AppColors.BG_CARD)
+        .border({ width: { top: 1 }, color: AppColors.BORDER })
+      }
+
+      // Bottom command input bar
+      Row({ space: 8 }) {
+        Button(this.showCopilot ? 'AI▲' : 'AI▼')
+          .height(38)
+          .fontSize(12)
+          .backgroundColor(AppColors.PRIMARY_LIGHT)
+          .fontColor(AppColors.PRIMARY)
+          .onClick(() => {
+            this.showCopilot = !this.showCopilot;
+          })
+
+        TextInput({ placeholder: '输入 Linux 命令...', text: this.cmdInput })
+          .layoutWeight(1)
+          .height(38)
+          .fontSize(13)
+          .fontFamily('monospace')
+          .backgroundColor(AppColors.BG_TERMINAL)
+          .fontColor(Color.White)
+          .placeholderColor(AppColors.TEXT_MUTED)
+          .onChange((val: string) => {
+            this.cmdInput = val;
+          })
+          .onSubmit(() => {
+            this.executeCommand(this.cmdInput);
+          })
+
+        Button('复制')
+          .height(38)
+          .fontSize(12)
+          .backgroundColor(AppColors.BG_TERMINAL_BAR)
+          .fontColor(AppColors.TEXT_TERMINAL)
+          .onClick(() => {
+            copyToClipboard(this.lines.slice(-15).join('\n'), '已复制最近 15 行终端输出');
+          })
+
+        Button('发送')
+          .height(38)
+          .fontSize(12)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .enabled(this.cmdInput.trim() !== '')
+          .onClick(() => {
+            this.executeCommand(this.cmdInput);
+          })
+      }
+      .width('100%')
+      .padding({ left: 10, right: 10, top: 8, bottom: 10 })
+      .backgroundColor('#0B1220')
+    }
+    .width('100%')
+    .height('100%')
+  }
+}

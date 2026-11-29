@@ -1,0 +1,280 @@
+import { http, webSocket } from '@kit.NetworkKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { HostItem } from '../model/HostModel';
+import { RemoteFileItem, SftpActionResult, SftpReadResult } from '../model/SftpModel';
+import { PrefsHelper } from '../database/PrefsHelper';
+import { ITerminalTransport, TransportCallbacks } from './ITerminalTransport';
+
+interface WsFrame {
+  type: string;
+  data?: string;
+  error?: string;
+}
+
+interface WsConnectPayload {
+  type: string;
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+}
+
+interface WsInputPayload {
+  type: string;
+  data: string;
+}
+
+interface SftpRequestPayload {
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  path: string;
+  content?: string;
+}
+
+interface SftpListResponse {
+  ok: boolean;
+  data?: RemoteFileItem[];
+  error?: string;
+}
+
+interface SftpReadData {
+  path: string;
+  content: string;
+}
+
+interface SftpReadResponse {
+  ok: boolean;
+  data?: SftpReadData;
+  error?: string;
+}
+
+interface SftpSimpleResponse {
+  ok: boolean;
+  error?: string;
+}
+
+export class WsSshTransport implements ITerminalTransport {
+  private ws: webSocket.WebSocket | null = null;
+  private connected: boolean = false;
+  private callbacks: TransportCallbacks | null = null;
+
+  async connect(host: HostItem, callbacks: TransportCallbacks): Promise<void> {
+    this.callbacks = callbacks;
+    const prefs: PrefsHelper = PrefsHelper.getInstance();
+    const bridgeBase: string = await prefs.getBridgeUrl();
+    const token: string = await prefs.getBridgeToken();
+    const cleanBase: string = bridgeBase.endsWith('/') ? bridgeBase.substring(0, bridgeBase.length - 1) : bridgeBase;
+    const wsUrl: string = `${cleanBase}/ws/ssh?token=${encodeURIComponent(token)}`;
+
+    this.ws = webSocket.createWebSocket();
+    this.ws.on('open', (_err: BusinessError, _val: Object) => {
+      const payload: WsConnectPayload = {
+        type: 'connect',
+        host: host.host,
+        port: host.port,
+        username: host.username,
+        password: host.password
+      };
+      this.ws?.send(JSON.stringify(payload));
+    });
+
+    this.ws.on('message', (_err: BusinessError, value: string | ArrayBuffer) => {
+      if (typeof value !== 'string') {
+        return;
+      }
+      try {
+        const frame: WsFrame = JSON.parse(value) as WsFrame;
+        if (frame.type === 'connected') {
+          this.connected = true;
+          this.callbacks?.onStatusChange(true, 'SSH 网关已连接');
+          this.callbacks?.onOutput(`[SSH Connected] ${host.username}@${host.host}:${host.port}\n`);
+        } else if (frame.type === 'output' && frame.data !== undefined) {
+          this.callbacks?.onOutput(frame.data);
+        } else if (frame.type === 'error') {
+          const msg: string = frame.error !== undefined ? frame.error : 'SSH 会话错误';
+          this.callbacks?.onError(msg);
+        }
+      } catch (_parseErr) {
+        this.callbacks?.onOutput(value);
+      }
+    });
+
+    this.ws.on('close', (_err: BusinessError, _closeResult: webSocket.CloseResult) => {
+      this.connected = false;
+      this.callbacks?.onStatusChange(false, 'SSH 连接已关闭');
+    });
+
+    this.ws.on('error', (err: BusinessError) => {
+      this.connected = false;
+      const errMsg: string = err.message !== undefined && err.message !== ''
+        ? err.message
+        : `无法连接 ssh-bridge (${cleanBase})，请确认网关已启动或切换为沙箱模式`;
+      this.callbacks?.onStatusChange(false, '连接失败');
+      this.callbacks?.onError(errMsg);
+    });
+
+    try {
+      await this.ws.connect(wsUrl);
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      this.connected = false;
+      callbacks.onStatusChange(false, '连接失败');
+      callbacks.onError(`WebSocket 连接异常: ${e.message}`);
+    }
+  }
+
+  async disconnect(): Promise<void> {
+    this.connected = false;
+    if (this.ws !== null) {
+      try {
+        await this.ws.close();
+      } catch (_err) {
+        // Ignore close error
+      }
+      this.ws = null;
+    }
+    this.callbacks?.onStatusChange(false, '已断开');
+  }
+
+  async sendCommand(cmd: string): Promise<void> {
+    if (this.ws === null || !this.connected) {
+      this.callbacks?.onError('SSH 未连接，请重试连接或检查 ssh-bridge 服务');
+      return;
+    }
+    const payload: WsInputPayload = {
+      type: 'input',
+      data: cmd.endsWith('\n') ? cmd : `${cmd}\n`
+    };
+    await this.ws.send(JSON.stringify(payload));
+  }
+
+  isConnected(): boolean {
+    return this.connected;
+  }
+
+  getCwd(): string {
+    return '~';
+  }
+
+  private async getHttpBridgeBase(): Promise<string> {
+    const wsBase: string = await PrefsHelper.getInstance().getBridgeUrl();
+    let httpBase: string = wsBase.trim();
+    if (httpBase.startsWith('wss://')) {
+      httpBase = `https://${httpBase.substring(6)}`;
+    } else if (httpBase.startsWith('ws://')) {
+      httpBase = `http://${httpBase.substring(5)}`;
+    }
+    return httpBase.endsWith('/') ? httpBase.substring(0, httpBase.length - 1) : httpBase;
+  }
+
+  private async postSftp(action: string, payload: SftpRequestPayload): Promise<string> {
+    const base: string = await this.getHttpBridgeBase();
+    const token: string = await PrefsHelper.getInstance().getBridgeToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Bridge-Token': token
+    };
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await req.request(`${base}/api/sftp/${action}`, {
+        method: http.RequestMethod.POST,
+        header: headers,
+        extraData: JSON.stringify(payload),
+        connectTimeout: 8000,
+        readTimeout: 15000
+      });
+      return typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+    } finally {
+      req.destroy();
+    }
+  }
+
+  async listDir(host: HostItem, path: string): Promise<RemoteFileItem[]> {
+    const raw: string = await this.postSftp('list', {
+      host: host.host,
+      port: host.port,
+      username: host.username,
+      password: host.password,
+      path: path
+    });
+    const parsed: SftpListResponse = JSON.parse(raw) as SftpListResponse;
+    if (!parsed.ok || parsed.data === undefined) {
+      throw new Error(parsed.error !== undefined ? parsed.error : 'SFTP 列目录失败');
+    }
+    return parsed.data;
+  }
+
+  async readFile(host: HostItem, path: string): Promise<SftpReadResult> {
+    try {
+      const raw: string = await this.postSftp('read', {
+        host: host.host,
+        port: host.port,
+        username: host.username,
+        password: host.password,
+        path: path
+      });
+      const parsed: SftpReadResponse = JSON.parse(raw) as SftpReadResponse;
+      if (!parsed.ok || parsed.data === undefined) {
+        return { ok: false, content: '', error: parsed.error !== undefined ? parsed.error : '读取失败' };
+      }
+      return { ok: true, content: parsed.data.content, error: '' };
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      return { ok: false, content: '', error: e.message };
+    }
+  }
+
+  async writeFile(host: HostItem, path: string, content: string): Promise<SftpActionResult> {
+    try {
+      const raw: string = await this.postSftp('write', {
+        host: host.host,
+        port: host.port,
+        username: host.username,
+        password: host.password,
+        path: path,
+        content: content
+      });
+      const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
+      return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      return { ok: false, error: e.message };
+    }
+  }
+
+  async makeDir(host: HostItem, path: string): Promise<SftpActionResult> {
+    try {
+      const raw: string = await this.postSftp('mkdir', {
+        host: host.host,
+        port: host.port,
+        username: host.username,
+        password: host.password,
+        path: path
+      });
+      const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
+      return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      return { ok: false, error: e.message };
+    }
+  }
+
+  async deletePath(host: HostItem, path: string): Promise<SftpActionResult> {
+    try {
+      const raw: string = await this.postSftp('delete', {
+        host: host.host,
+        port: host.port,
+        username: host.username,
+        password: host.password,
+        path: path
+      });
+      const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
+      return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      return { ok: false, error: e.message };
+    }
+  }
+}

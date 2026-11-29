@@ -1,0 +1,12 @@
+{
+  "src": [
+    "pages/Index",
+    "pages/host/TerminalPage",
+    "pages/host/SftpPage",
+    "pages/agent/ModelConfigPage",
+    "pages/snippet/SnippetDetailPage",
+    "pages/snippet/GlobalSearchPage",
+    "pages/tools/NetProbePage",
+    "pages/tools/OpsCalcPage"
+  ]
+}

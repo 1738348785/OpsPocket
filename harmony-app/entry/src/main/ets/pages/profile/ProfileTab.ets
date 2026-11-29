@@ -1,0 +1,319 @@
+import { router } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
+import { AppColors, Routes } from '../../common/Constants';
+import { copyToClipboard, openExternalUrl, showToast } from '../../common/Utils';
+import { ChatDao } from '../../database/ChatDao';
+import { CommandBugDao } from '../../database/CommandBugDao';
+import { HostDao } from '../../database/HostDao';
+import { PrefsHelper } from '../../database/PrefsHelper';
+import { RdbHelper } from '../../database/RdbHelper';
+import { ToolHistoryDao } from '../../database/ToolHistoryDao';
+import { ProfileInfo } from '../../model/AgentModel';
+import { ProfileEditDialog } from '../../components/EditConfirmDialog';
+
+@Component
+export struct ProfileTab {
+  @Prop @Watch('onTickChanged') refreshTick: number = 0;
+
+  @State profile: ProfileInfo = {
+    name: 'OpsPocket 开发者',
+    role: 'HarmonyOS / Linux 全栈运维',
+    githubUser: 'opspocket-dev',
+    githubUrl: 'https://github.com/opspocket-dev',
+    repoUrl: 'https://github.com/opspocket-dev/OpsPocket'
+  };
+  @State hostCount: number = 0;
+  @State snippetCount: number = 0;
+  @State chatCount: number = 0;
+  @State toolCount: number = 0;
+  @State fontSize: number = 13;
+  @State runMode: string = 'sandbox';
+  @State simulateError: boolean = false;
+  @State backupPreview: string = '';
+
+  private profileDialog: CustomDialogController | null = null;
+
+  aboutToAppear(): void {
+    this.loadProfileData();
+  }
+
+  onTickChanged(): void {
+    this.loadProfileData();
+  }
+
+  async loadProfileData(): Promise<void> {
+    const prefs: PrefsHelper = PrefsHelper.getInstance();
+    this.profile = await prefs.getProfileInfo();
+    this.fontSize = await prefs.getTerminalFontSize();
+    this.runMode = await prefs.getRunMode();
+    this.simulateError = await prefs.getSimulateLoadError();
+    this.hostCount = await HostDao.count();
+    this.snippetCount = await CommandBugDao.countByKind();
+    this.chatCount = await ChatDao.count();
+    this.toolCount = await ToolHistoryDao.count();
+  }
+
+  private openProfileEditor(): void {
+    this.profileDialog = new CustomDialogController({
+      builder: ProfileEditDialog({
+        initialProfile: this.profile,
+        onConfirm: async (updated: ProfileInfo) => {
+          await PrefsHelper.getInstance().saveProfileInfo(updated);
+          this.profile = updated;
+          showToast('开发者名片已更新');
+        }
+      }),
+      autoCancel: true
+    });
+    this.profileDialog.open();
+  }
+
+  private openUrl(url: string): void {
+    const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    openExternalUrl(ctx, url);
+  }
+
+  build() {
+    Scroll() {
+      Column({ space: 14 }) {
+        // GitHub Developer Card
+        Column({ space: 10 }) {
+          Row({ space: 12 }) {
+            Text('>_')
+              .width(52)
+              .height(52)
+              .textAlign(TextAlign.Center)
+              .fontSize(22)
+              .fontWeight(FontWeight.Bold)
+              .fontFamily('monospace')
+              .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+              .backgroundColor(AppColors.BG_TERMINAL)
+              .borderRadius(26)
+
+            Column({ space: 3 }) {
+              Text(this.profile.name)
+                .fontSize(18)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(AppColors.TEXT_PRIMARY)
+              Text(this.profile.role)
+                .fontSize(12)
+                .fontColor(AppColors.TEXT_SECONDARY)
+              Text(`GitHub: @${this.profile.githubUser}`)
+                .fontSize(12)
+                .fontColor(AppColors.PRIMARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            Button('编辑')
+              .height(32)
+              .fontSize(12)
+              .backgroundColor(AppColors.BG_PAGE)
+              .fontColor(AppColors.TEXT_PRIMARY)
+              .onClick(() => {
+                this.openProfileEditor();
+              })
+          }
+
+          Row({ space: 8 }) {
+            Button('访问 GitHub 主页')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .backgroundColor(AppColors.BG_TERMINAL)
+              .fontColor(Color.White)
+              .onClick(() => {
+                this.openUrl(this.profile.githubUrl);
+              })
+
+            Button('打开开源仓库')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(12)
+              .backgroundColor(AppColors.PRIMARY_LIGHT)
+              .fontColor(AppColors.PRIMARY)
+              .onClick(() => {
+                this.openUrl(this.profile.repoUrl);
+              })
+          }
+
+          Text(`仓库地址：${this.profile.repoUrl}（点击复制）`)
+            .fontSize(11)
+            .fontFamily('monospace')
+            .fontColor(AppColors.TEXT_MUTED)
+            .onClick(() => {
+              copyToClipboard(this.profile.repoUrl, '开源仓库地址已复制');
+            })
+        }
+        .width('100%')
+        .padding(16)
+        .backgroundColor(AppColors.BG_CARD)
+        .borderRadius(14)
+        .alignItems(HorizontalAlign.Start)
+
+        // RdbStore Live Stats
+        Row({ space: 8 }) {
+          this.StatBox(`${this.hostCount}`, '主机节点')
+          this.StatBox(`${this.snippetCount}`, '指令/排错')
+          this.StatBox(`${this.chatCount}`, 'Agent消息')
+          this.StatBox(`${this.toolCount}`, '工具记录')
+        }
+        .width('100%')
+
+        // Preferences Controls
+        Column({ space: 12 }) {
+          Text('运行模式与调试偏好（Preferences 持久化）')
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AppColors.TEXT_PRIMARY)
+
+          Row() {
+            Column({ space: 2 }) {
+              Text('真实联机模式（SSH 网关 + 云端 API）')
+                .fontSize(14)
+                .fontColor(AppColors.TEXT_PRIMARY)
+              Text('关闭时优先走本地仿真沙箱与离线演示引擎')
+                .fontSize(11)
+                .fontColor(AppColors.TEXT_MUTED)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.runMode === 'live' })
+              .onChange(async (isOn: boolean) => {
+                this.runMode = isOn ? 'live' : 'sandbox';
+                await PrefsHelper.getInstance().setRunMode(this.runMode);
+                showToast(isOn ? '已切换为真实联机模式' : '已切换为本地沙箱模式');
+              })
+          }
+
+          Row() {
+            Column({ space: 2 }) {
+              Text('模拟加载异常（验收测试专用开关）')
+                .fontSize(14)
+                .fontColor(AppColors.TEXT_PRIMARY)
+              Text('开启后列表页与 Agent 将模拟网络超时并展示重试按钮')
+                .fontSize(11)
+                .fontColor(AppColors.TEXT_MUTED)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.simulateError })
+              .onChange(async (isOn: boolean) => {
+                this.simulateError = isOn;
+                await PrefsHelper.getInstance().setSimulateLoadError(isOn);
+                showToast(isOn ? '已开启模拟失败开关' : '已恢复正常加载');
+              })
+          }
+
+          Column({ space: 4 }) {
+            Row() {
+              Text(`终端字体大小：${this.fontSize} fp`)
+                .fontSize(14)
+                .fontColor(AppColors.TEXT_PRIMARY)
+              Blank()
+              Text('11 ~ 18 fp').fontSize(11).fontColor(AppColors.TEXT_MUTED)
+            }
+            .width('100%')
+
+            Slider({
+              value: this.fontSize,
+              min: 11,
+              max: 18,
+              step: 1
+            })
+              .onChange(async (val: number) => {
+                const rounded: number = Math.round(val);
+                this.fontSize = rounded;
+                await PrefsHelper.getInstance().setTerminalFontSize(rounded);
+              })
+          }
+
+          Button('配置大模型 API Key 与 SSH 网关')
+            .width('100%')
+            .height(38)
+            .backgroundColor(AppColors.PRIMARY_LIGHT)
+            .fontColor(AppColors.PRIMARY)
+            .onClick(() => {
+              router.pushUrl({ url: Routes.MODEL_CONFIG });
+            })
+        }
+        .width('100%')
+        .padding(14)
+        .backgroundColor(AppColors.BG_CARD)
+        .borderRadius(14)
+        .alignItems(HorizontalAlign.Start)
+
+        // Data Backup & Seed Reset
+        Column({ space: 10 }) {
+          Text('本地数据库管理（RdbStore）')
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AppColors.TEXT_PRIMARY)
+
+          Row({ space: 10 }) {
+            Button('生成数据统计快照')
+              .layoutWeight(1)
+              .height(38)
+              .fontSize(12)
+              .backgroundColor(AppColors.BG_PAGE)
+              .fontColor(AppColors.TEXT_PRIMARY)
+              .onClick(async () => {
+                this.backupPreview = await RdbHelper.getInstance().exportAllToJson();
+                copyToClipboard(this.backupPreview, '统计快照 JSON 已复制');
+              })
+
+            Button('恢复默认预置数据')
+              .layoutWeight(1)
+              .height(38)
+              .fontSize(12)
+              .backgroundColor(AppColors.DANGER_BG)
+              .fontColor(AppColors.DANGER)
+              .onClick(async () => {
+                await RdbHelper.getInstance().resetToSeedData();
+                await this.loadProfileData();
+                showToast('已重置为初始预置数据');
+              })
+          }
+
+          if (this.backupPreview !== '') {
+            Text(this.backupPreview)
+              .width('100%')
+              .padding(10)
+              .fontSize(11)
+              .fontFamily('monospace')
+              .fontColor(AppColors.TEXT_TERMINAL_GREEN)
+              .backgroundColor(AppColors.BG_TERMINAL)
+              .borderRadius(8)
+          }
+        }
+        .width('100%')
+        .padding(14)
+        .backgroundColor(AppColors.BG_CARD)
+        .borderRadius(14)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .padding(14)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(AppColors.BG_PAGE)
+  }
+
+  @Builder
+  StatBox(valueText: string, label: string) {
+    Column({ space: 3 }) {
+      Text(valueText)
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.PRIMARY)
+      Text(label)
+        .fontSize(11)
+        .fontColor(AppColors.TEXT_SECONDARY)
+    }
+    .layoutWeight(1)
+    .padding({ top: 12, bottom: 12 })
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(12)
+    .alignItems(HorizontalAlign.Center)
+  }
+}
