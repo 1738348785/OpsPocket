@@ -1,4 +1,5 @@
 export type HostMode = 'sandbox' | 'ssh';
+export type AuthType = 'password' | 'key';
 
 export interface HostItem {
   id: number;
@@ -7,7 +8,9 @@ export interface HostItem {
   host: string;
   port: number;
   username: string;
+  authType: AuthType;
   password: string;
+  privateKey: string;
   groupName: string;
   remark: string;
   isPinned: boolean;
@@ -22,7 +25,9 @@ export function createDefaultHost(): HostItem {
     host: '',
     port: 22,
     username: 'root',
+    authType: 'password',
     password: '',
+    privateKey: '',
     groupName: '云服务器',
     remark: '',
     isPinned: false,
@@ -38,7 +43,9 @@ export function cloneHostItem(src: HostItem): HostItem {
     host: src.host,
     port: src.port,
     username: src.username,
+    authType: src.authType,
     password: src.password,
+    privateKey: src.privateKey,
     groupName: src.groupName,
     remark: src.remark,
     isPinned: src.isPinned,

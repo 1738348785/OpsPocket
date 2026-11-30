@@ -1,6 +1,7 @@
 import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
-import { AppColors, CARD_SHADOW, Routes, SnippetRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { Routes, SnippetRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
 import { CommandBugDao } from '../../database/CommandBugDao';
@@ -23,12 +24,17 @@ interface SearchHitItem {
 @Component
 struct GlobalSearchPage {
   @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
+  @StorageProp('darkMode') isDark: boolean = false;
   @State keyword: string = '';
   @State scope: string = '全部';
   @State results: SearchHitItem[] = [];
   @State isSearching: boolean = false;
 
   private readonly scopes: string[] = ['全部', '主机', '指令', '排错', '对话'];
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
 
   aboutToAppear(): void {
     this.runSearch();
@@ -94,8 +100,8 @@ struct GlobalSearchPage {
         Button('返回')
           .height(36)
           .fontSize(12)
-          .backgroundColor(AppColors.BG_PAGE)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             router.back();
           })
@@ -103,7 +109,8 @@ struct GlobalSearchPage {
         TextInput({ placeholder: '搜主机 IP、Nginx、端口、报错关键词...', text: this.keyword })
           .layoutWeight(1)
           .height(38)
-          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(this.palette().textPrimary)
+          .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.keyword = val;
             this.runSearch();
@@ -113,8 +120,8 @@ struct GlobalSearchPage {
           Button('清空')
             .height(36)
             .fontSize(12)
-            .backgroundColor(AppColors.BG_PAGE)
-            .fontColor(AppColors.TEXT_SECONDARY)
+            .backgroundColor(this.palette().bgInput)
+            .fontColor(this.palette().textSecondary)
             .onClick(() => {
               this.keyword = '';
               this.runSearch();
@@ -123,7 +130,7 @@ struct GlobalSearchPage {
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 12, bottom: 10 })
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
 
       // Scope Filter Pills
       Row({ space: 8 }) {
@@ -132,8 +139,8 @@ struct GlobalSearchPage {
             .fontSize(12)
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .borderRadius(14)
-            .backgroundColor(this.scope === s ? AppColors.PRIMARY : AppColors.BG_CARD)
-            .fontColor(this.scope === s ? Color.White : AppColors.TEXT_SECONDARY)
+            .backgroundColor(this.scope === s ? this.palette().primary : this.palette().bgCard)
+            .fontColor(this.scope === s ? Color.White : this.palette().textSecondary)
             .onClick(() => {
               this.scope = s;
               this.runSearch();
@@ -166,27 +173,27 @@ struct GlobalSearchPage {
                     .fontSize(10)
                     .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                     .borderRadius(6)
-                    .backgroundColor(AppColors.PRIMARY_LIGHT)
-                    .fontColor(AppColors.PRIMARY)
+                    .backgroundColor(this.palette().primaryLight)
+                    .fontColor(this.palette().primary)
                   Text(hit.title)
                     .fontSize(14)
                     .fontWeight(FontWeight.Bold)
-                    .fontColor(AppColors.TEXT_PRIMARY)
+                    .fontColor(this.palette().textPrimary)
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
                 Text(hit.subtitle)
                   .fontSize(12)
-                  .fontColor(AppColors.TEXT_SECONDARY)
+                  .fontColor(this.palette().textSecondary)
                   .maxLines(2)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
               }
               .width('100%')
               .padding(12)
-              .backgroundColor(AppColors.BG_CARD)
+              .backgroundColor(this.palette().bgCard)
               .borderRadius(10)
-              .shadow(CARD_SHADOW)
+              .shadow(getCardShadow(this.isDark))
               .alignItems(HorizontalAlign.Start)
               .onClick(() => {
                 if (hit.scope === 'host') {
@@ -209,6 +216,6 @@ struct GlobalSearchPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(AppColors.BG_PAGE)
+    .backgroundColor(this.palette().bgPage)
   }
 }

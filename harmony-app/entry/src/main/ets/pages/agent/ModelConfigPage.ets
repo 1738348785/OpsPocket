@@ -1,5 +1,6 @@
 import { router } from '@kit.ArkUI';
-import { AppColors, CARD_SHADOW } from '../../common/Constants';
+import { AppColors } from '../../common/Constants';
+import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { showToast } from '../../common/Utils';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { ModelProfileItem } from '../../model/AgentModel';
@@ -9,6 +10,7 @@ import { ModelProfileDialog } from '../../components/EditConfirmDialog';
 @Entry
 @Component
 struct ModelConfigPage {
+  @StorageProp('darkMode') isDark: boolean = false;
   @State models: ModelProfileItem[] = [];
   @State activeModelId: string = '';
   @State bridgeUrl: string = '';
@@ -17,6 +19,10 @@ struct ModelConfigPage {
   @State testResult: string = '';
 
   private dialogController: CustomDialogController | null = null;
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
 
   async aboutToAppear(): Promise<void> {
     await this.reloadConfig();
@@ -64,21 +70,21 @@ struct ModelConfigPage {
         Button('返回')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.BG_PAGE)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             router.back();
           })
         Text('模型 API 与 SSH 网关配置')
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .fontColor(this.palette().textPrimary)
           .layoutWeight(1)
 
         Button('+ 模型')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {
             this.openModelDialog({
@@ -94,7 +100,7 @@ struct ModelConfigPage {
       }
       .width('100%')
       .padding({ left: 14, right: 14, top: 12, bottom: 10 })
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
 
       Scroll() {
         Column({ space: 14 }) {
@@ -103,13 +109,15 @@ struct ModelConfigPage {
             Text('WebSocket-SSH 轻量网关设置')
               .fontSize(15)
               .fontWeight(FontWeight.Bold)
-              .fontColor(AppColors.TEXT_PRIMARY)
+              .fontColor(this.palette().textPrimary)
             Text('模拟器访问宿主机服务请用 ws://10.0.2.2:8765，真机请填局域网 IP。')
               .fontSize(12)
-              .fontColor(AppColors.TEXT_SECONDARY)
+              .fontColor(this.palette().textSecondary)
 
             TextInput({ placeholder: '网关地址（如 ws://10.0.2.2:8765）', text: this.bridgeUrl })
               .height(40)
+              .fontColor(this.palette().textPrimary)
+              .backgroundColor(this.palette().bgInput)
               .onChange((val: string) => {
                 this.bridgeUrl = val;
               })
@@ -117,6 +125,8 @@ struct ModelConfigPage {
             TextInput({ placeholder: 'Bridge Token (X-Bridge-Token)', text: this.bridgeToken })
               .height(40)
               .type(InputType.Password)
+              .fontColor(this.palette().textPrimary)
+              .backgroundColor(this.palette().bgInput)
               .onChange((val: string) => {
                 this.bridgeToken = val;
               })
@@ -124,7 +134,7 @@ struct ModelConfigPage {
             Button('保存网关配置')
               .width('100%')
               .height(38)
-              .backgroundColor(AppColors.PRIMARY)
+              .backgroundColor(this.palette().primary)
               .fontColor(Color.White)
               .enabled(this.bridgeUrl.trim() !== '')
               .onClick(async () => {
@@ -135,16 +145,16 @@ struct ModelConfigPage {
           }
           .width('100%')
           .padding(14)
-          .backgroundColor(AppColors.BG_CARD)
+          .backgroundColor(this.palette().bgCard)
           .borderRadius(12)
-          .shadow(CARD_SHADOW)
+          .shadow(getCardShadow(this.isDark))
           .alignItems(HorizontalAlign.Start)
 
           // Model Profiles Section
           Text('大模型 API 配置（OpenAI 兼容接口）')
             .fontSize(15)
             .fontWeight(FontWeight.Bold)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .fontColor(this.palette().textPrimary)
             .width('100%')
 
           ForEach(this.models, (item: ModelProfileItem) => {
@@ -153,25 +163,25 @@ struct ModelConfigPage {
                 Text(item.name)
                   .fontSize(15)
                   .fontWeight(FontWeight.Bold)
-                  .fontColor(AppColors.TEXT_PRIMARY)
+                  .fontColor(this.palette().textPrimary)
                   .layoutWeight(1)
                 if (this.activeModelId === item.id) {
                   Text('当前启用')
                     .fontSize(11)
                     .padding({ left: 8, right: 8, top: 3, bottom: 3 })
                     .borderRadius(10)
-                    .backgroundColor(AppColors.SUCCESS_BG)
+                    .backgroundColor(this.palette().successBg)
                     .fontColor(AppColors.SUCCESS)
                 }
               }
 
               Text(`${item.provider} · ${item.modelName} · temp=${item.temperature}`)
                 .fontSize(12)
-                .fontColor(AppColors.TEXT_SECONDARY)
+                .fontColor(this.palette().textSecondary)
               Text(item.baseUrl)
                 .fontSize(11)
                 .fontFamily('monospace')
-                .fontColor(AppColors.TEXT_MUTED)
+                .fontColor(this.palette().textMuted)
               Text(item.apiKey.trim() === '' ? 'API Key：未填写（将使用离线演示引擎）' : 'API Key：已配置（仅本地存储）')
                 .fontSize(11)
                 .fontColor(item.apiKey.trim() === '' ? AppColors.WARNING : AppColors.SUCCESS)
@@ -182,8 +192,8 @@ struct ModelConfigPage {
                   .height(34)
                   .fontSize(12)
                   .enabled(this.activeModelId !== item.id)
-                  .backgroundColor(this.activeModelId === item.id ? AppColors.BG_PAGE : AppColors.PRIMARY)
-                  .fontColor(this.activeModelId === item.id ? AppColors.TEXT_MUTED : Color.White)
+                  .backgroundColor(this.activeModelId === item.id ? this.palette().bgInput : this.palette().primary)
+                  .fontColor(this.activeModelId === item.id ? this.palette().textMuted : Color.White)
                   .onClick(async () => {
                     await PrefsHelper.getInstance().setActiveModelId(item.id);
                     this.activeModelId = item.id;
@@ -193,8 +203,8 @@ struct ModelConfigPage {
                 Button('编辑')
                   .height(34)
                   .fontSize(12)
-                  .backgroundColor(AppColors.PRIMARY_LIGHT)
-                  .fontColor(AppColors.PRIMARY)
+                  .backgroundColor(this.palette().primaryLight)
+                  .fontColor(this.palette().primary)
                   .onClick(() => {
                     this.openModelDialog(item, false);
                   })
@@ -203,8 +213,8 @@ struct ModelConfigPage {
                   .height(34)
                   .fontSize(12)
                   .enabled(!this.isTesting)
-                  .backgroundColor(AppColors.BG_PAGE)
-                  .fontColor(AppColors.TEXT_PRIMARY)
+                  .backgroundColor(this.palette().bgInput)
+                  .fontColor(this.palette().textPrimary)
                   .onClick(async () => {
                     this.isTesting = true;
                     this.testResult = '正在发起连通性探测...';
@@ -218,7 +228,7 @@ struct ModelConfigPage {
                   Button('删')
                     .height(34)
                     .fontSize(12)
-                    .backgroundColor(AppColors.DANGER_BG)
+                    .backgroundColor(this.palette().dangerBg)
                     .fontColor(AppColors.DANGER)
                     .onClick(async () => {
                       const remaining: ModelProfileItem[] = [];
@@ -236,9 +246,9 @@ struct ModelConfigPage {
             }
             .width('100%')
             .padding(14)
-            .backgroundColor(AppColors.BG_CARD)
+            .backgroundColor(this.palette().bgCard)
             .borderRadius(12)
-            .shadow(CARD_SHADOW)
+            .shadow(getCardShadow(this.isDark))
             .alignItems(HorizontalAlign.Start)
           }, (item: ModelProfileItem) => `${item.id}_${item.name}_${item.apiKey}_${item.baseUrl}_${item.temperature}`)
 
@@ -247,8 +257,8 @@ struct ModelConfigPage {
               .width('100%')
               .padding(12)
               .fontSize(12)
-              .fontColor(AppColors.TEXT_PRIMARY)
-              .backgroundColor(AppColors.BG_CARD)
+              .fontColor(this.palette().textPrimary)
+              .backgroundColor(this.palette().bgCard)
               .borderRadius(10)
           }
         }
@@ -261,6 +271,6 @@ struct ModelConfigPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(AppColors.BG_PAGE)
+    .backgroundColor(this.palette().bgPage)
   }
 }

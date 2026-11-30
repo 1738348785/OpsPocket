@@ -1,7 +1,8 @@
 import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, QUICK_COMMANDS, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
-import { TerminalLine, parseAnsiTextToLines } from '../../common/AnsiParser';
+import { StreamChunkResult, TerminalLine, appendAnsiStreamChunk } from '../../common/AnsiParser';
+import { ThemePalette, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, isDangerousCommand, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
@@ -16,9 +17,11 @@ import { DangerCommandDialog } from '../../components/EditConfirmDialog';
 @Entry
 @Component
 struct TerminalPage {
-  @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
+  @StorageProp('currentBreakpoint') @Watch('onBreakpointChanged') currentBreakpoint: string = 'sm';
+  @StorageProp('darkMode') isDark: boolean = false;
   @State host: HostItem = createDefaultHost();
   @State lines: TerminalLine[] = [];
+  @State pendingLine: TerminalLine | null = null;
   @State cmdInput: string = '';
   @State statusLabel: string = '正在连接...';
   @State isConnected: boolean = false;
@@ -36,6 +39,17 @@ struct TerminalPage {
   private transport: ITerminalTransport = new MockShellTransport();
   private scroller: Scroller = new Scroller();
   private dangerDialog: CustomDialogController | null = null;
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
+
+  onBreakpointChanged(): void {
+    if (this.isConnected) {
+      const cols: number = isWideScreen(this.currentBreakpoint) ? 96 : 48;
+      this.transport.resize(cols, 32);
+    }
+  }
 
   async aboutToAppear(): Promise<void> {
     this.fontSize = await PrefsHelper.getInstance().getTerminalFontSize();
@@ -78,7 +92,9 @@ struct TerminalPage {
         host: '127.0.0.1',
         port: 22,
         username: 'ops',
+        authType: 'password',
         password: '',
+        privateKey: '',
         groupName: '仿真沙箱',
         remark: '',
         isPinned: true,
@@ -101,19 +117,20 @@ struct TerminalPage {
   }
 
   private appendOutput(text: string): void {
-    const parsed: TerminalLine[] = parseAnsiTextToLines(text, this.nextLineId);
-    if (parsed.length === 0) {
-      return;
+    const res: StreamChunkResult = appendAnsiStreamChunk(text, this.pendingLine, this.nextLineId);
+    this.nextLineId = res.nextId;
+    this.pendingLine = res.pendingLine;
+
+    if (res.completedLines.length > 0) {
+      const merged: TerminalLine[] = [];
+      for (let i = 0; i < this.lines.length; i++) {
+        merged.push(this.lines[i]);
+      }
+      for (let i = 0; i < res.completedLines.length; i++) {
+        merged.push(res.completedLines[i]);
+      }
+      this.lines = merged.slice(-240);
     }
-    this.nextLineId += parsed.length;
-    const merged: TerminalLine[] = [];
-    for (let i = 0; i < this.lines.length; i++) {
-      merged.push(this.lines[i]);
-    }
-    for (let i = 0; i < parsed.length; i++) {
-      merged.push(parsed[i]);
-    }
-    this.lines = merged.slice(-240);
     setTimeout(() => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 40);
@@ -121,6 +138,7 @@ struct TerminalPage {
 
   private async connectHost(): Promise<void> {
     await this.transport.disconnect();
+    this.pendingLine = null;
     const runMode: string = await PrefsHelper.getInstance().getRunMode();
     if (this.host.mode === 'ssh' && runMode === 'live') {
       this.transport = new WsSshTransport();
@@ -138,6 +156,10 @@ struct TerminalPage {
       onStatusChange: (connected: boolean, label: string) => {
         this.isConnected = connected;
         this.statusLabel = label;
+        if (connected) {
+          const cols: number = isWideScreen(this.currentBreakpoint) ? 96 : 48;
+          this.transport.resize(cols, 32);
+        }
       },
       onError: (msg: string) => {
         this.appendOutput(`[ERROR] ${msg}\n`);
@@ -153,6 +175,7 @@ struct TerminalPage {
     }
     if (cmd === 'clear') {
       this.lines = [];
+      this.pendingLine = null;
       this.cmdInput = '';
       return;
     }
@@ -182,7 +205,7 @@ struct TerminalPage {
   }
 
   private forceRunCommand(cmd: string): void {
-    this.appendOutput(`${this.host.username}@${this.host.name}:${this.transport.getCwd()}$ ${cmd}`);
+    this.appendOutput(`${this.host.username}@${this.host.name}:${this.transport.getCwd()}$ ${cmd}\n`);
     this.cmdInput = '';
     this.transport.sendCommand(cmd);
   }
@@ -223,6 +246,9 @@ struct TerminalPage {
     const tail: TerminalLine[] = this.lines.slice(-25);
     for (let i = 0; i < tail.length; i++) {
       recentLines.push(tail[i].text);
+    }
+    if (this.pendingLine !== null) {
+      recentLines.push(this.pendingLine.text);
     }
     const ctxText: string = extraContext !== '' ? extraContext : recentLines.join('\n');
     const reply: AgentReply = await AgentService.askAgent(customPrompt, ctxText);
@@ -290,7 +316,7 @@ struct TerminalPage {
         Button('AI诊断')
           .height(32)
           .fontSize(12)
-          .backgroundColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {
             this.runAiCopilot('请根据当前终端最近输出诊断报错原因并给出修复命令');
@@ -315,8 +341,8 @@ struct TerminalPage {
             }
             .layoutWeight(2)
             .height('100%')
-            .border({ width: { left: 1 }, color: AppColors.BORDER })
-            .backgroundColor(AppColors.BG_CARD)
+            .border({ width: { left: 1 }, color: this.palette().border })
+            .backgroundColor(this.palette().bgCard)
           }
         }
         .layoutWeight(1)
@@ -350,6 +376,15 @@ struct TerminalPage {
               .fontColor(line.color)
               .textAlign(TextAlign.Start)
           }, (line: TerminalLine) => `${line.id}`)
+
+          if (this.pendingLine !== null) {
+            Text(this.pendingLine.text)
+              .width('100%')
+              .fontSize(this.fontSize)
+              .fontFamily('monospace')
+              .fontColor(this.pendingLine.color)
+              .textAlign(TextAlign.Start)
+          }
         }
         .width('100%')
         .padding(12)
@@ -403,10 +438,14 @@ struct TerminalPage {
           for (let i = 0; i < tail.length; i++) {
             textArr.push(tail[i].text);
           }
+          if (this.pendingLine !== null) {
+            textArr.push(this.pendingLine.text);
+          }
           copyToClipboard(textArr.join('\n'), '已复制最近 15 行终端输出');
         })
         this.KeyChip('清屏', () => {
           this.lines = [];
+          this.pendingLine = null;
         })
       }
       .width('100%')
@@ -417,8 +456,8 @@ struct TerminalPage {
         Button(this.showCopilot ? 'AI▲' : 'AI▼')
           .height(38)
           .fontSize(12)
-          .backgroundColor(AppColors.PRIMARY_LIGHT)
-          .fontColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primaryLight)
+          .fontColor(this.palette().primary)
           .onClick(() => {
             this.showCopilot = !this.showCopilot;
           })
@@ -441,7 +480,7 @@ struct TerminalPage {
         Button('发送')
           .height(38)
           .fontSize(12)
-          .backgroundColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .enabled(this.cmdInput.trim() !== '')
           .onClick(() => {
@@ -463,11 +502,11 @@ struct TerminalPage {
         Text('AI 终端副驾驶')
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .fontColor(this.palette().textPrimary)
           .layoutWeight(1)
         Text('收起')
           .fontSize(12)
-          .fontColor(AppColors.PRIMARY)
+          .fontColor(this.palette().primary)
           .onClick(() => {
             this.showCopilot = false;
           })
@@ -478,6 +517,8 @@ struct TerminalPage {
           .layoutWeight(1)
           .height(36)
           .fontSize(12)
+          .fontColor(this.palette().textPrimary)
+          .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.aiPrompt = val;
           })
@@ -485,7 +526,7 @@ struct TerminalPage {
           .height(36)
           .fontSize(12)
           .enabled(!this.aiThinking && this.aiPrompt.trim() !== '')
-          .backgroundColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {
             this.runAiCopilot(this.aiPrompt.trim());
@@ -494,8 +535,8 @@ struct TerminalPage {
 
       if (this.aiThinking) {
         Row({ space: 8 }) {
-          LoadingProgress().width(20).height(20).color(AppColors.PRIMARY)
-          Text('AI 正在分析终端上下文...').fontSize(12).fontColor(AppColors.TEXT_SECONDARY)
+          LoadingProgress().width(20).height(20).color(this.palette().primary)
+          Text('AI 正在分析终端上下文...').fontSize(12).fontColor(this.palette().textSecondary)
         }
       } else if (this.aiAnswer !== '') {
         if (isSidebar) {
@@ -503,7 +544,7 @@ struct TerminalPage {
             Text(this.aiAnswer)
               .fontSize(12)
               .lineHeight(18)
-              .fontColor(AppColors.TEXT_PRIMARY)
+              .fontColor(this.palette().textPrimary)
               .width('100%')
           }
           .layoutWeight(1)
@@ -512,7 +553,7 @@ struct TerminalPage {
             Text(this.aiAnswer)
               .fontSize(12)
               .lineHeight(18)
-              .fontColor(AppColors.TEXT_PRIMARY)
+              .fontColor(this.palette().textPrimary)
               .width('100%')
           }
           .constraintSize({ maxHeight: 115 })
@@ -542,8 +583,8 @@ struct TerminalPage {
             Button('归档')
               .height(32)
               .fontSize(12)
-              .backgroundColor(AppColors.PRIMARY_LIGHT)
-              .fontColor(AppColors.PRIMARY)
+              .backgroundColor(this.palette().primaryLight)
+              .fontColor(this.palette().primary)
               .onClick(async () => {
                 await CommandBugDao.insert({
                   id: 0,
@@ -563,15 +604,14 @@ struct TerminalPage {
       } else if (isSidebar) {
         Text('点击上方「AI诊断」分析最近终端输出，或在输入框描述想要执行的运维目标。')
           .fontSize(12)
-          .fontColor(AppColors.TEXT_MUTED)
+          .fontColor(this.palette().textMuted)
           .padding({ top: 12 })
       }
     }
     .width('100%')
-    .height(isSidebar ? '100%' : undefined)
     .padding(12)
-    .backgroundColor(AppColors.BG_CARD)
-    .border(isSidebar ? { width: 0 } : { width: { top: 1 }, color: AppColors.BORDER })
+    .backgroundColor(this.palette().bgCard)
+    .border(isSidebar ? { width: 0 } : { width: { top: 1 }, color: this.palette().border })
   }
 
   @Builder

@@ -1,6 +1,7 @@
 import { router } from '@kit.ArkUI';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
-import { AppColors, CARD_SHADOW } from '../../common/Constants';
+import { AppColors } from '../../common/Constants';
+import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, formatTimestamp, showToast } from '../../common/Utils';
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
 import { ToolType } from '../../model/ToolHistoryModel';
@@ -20,6 +21,7 @@ interface DictEntry {
 @Entry
 @Component
 struct OpsCalcPage {
+  @StorageProp('darkMode') isDark: boolean = false;
   @State activeTab: number = 0;
 
   // 0: chmod 3x3 grid
@@ -44,8 +46,9 @@ struct OpsCalcPage {
   @State cidrIp: string = '192.168.1.100';
   @State cidrPrefix: number = 24;
 
-  // 3: Base & Two's Complement + Storage Converter
-  @State decInput: string = '-13';
+  // 3: 4-Base Input & Two's Complement + Storage Converter
+  @State inputBaseMode: string = 'DEC';
+  @State baseValueInput: string = '-13';
   @State storageMbInput: string = '1024';
 
   // 4: Encode / Decode & Hash & Timestamp
@@ -61,6 +64,7 @@ struct OpsCalcPage {
   @State dictFilter: string = '全部';
 
   private readonly tabLabels: string[] = ['chmod', 'Cron', 'CIDR', '进制补码', '编解码/哈希', '状态码/端口'];
+  private readonly baseModes: string[] = ['DEC', 'HEX', 'BIN', 'OCT'];
   private readonly dictData: DictEntry[] = [
     { code: '200', kind: 'HTTP', title: 'OK 请求成功', detail: '标准成功响应，接口正常返回 JSON/页面内容' },
     { code: '301/302', kind: 'HTTP', title: '重定向跳转', detail: '301 永久重定向（HTTP->HTTPS），302 临时跳转（检查 Location 头）' },
@@ -82,6 +86,10 @@ struct OpsCalcPage {
     { code: '8765', kind: 'PORT', title: 'OpsPocket ssh-bridge', detail: '本项目 WebSocket-SSH & SFTP 轻量桥接网关默认监听端口' },
     { code: '27017', kind: 'PORT', title: 'MongoDB', detail: '文档型数据库默认端口' }
   ];
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
 
   aboutToAppear(): void {
     const rawParams: Object | undefined = router.getParams();
@@ -199,11 +207,48 @@ struct OpsCalcPage {
     return `地址性质：${this.detectIpScope(ipInt)}\n子网掩码：${this.intToIp(mask)}\n掩码二进制：${this.intToBinaryIp(mask)}\n网络地址：${this.intToIp(network)}\n广播地址：${this.intToIp(broadcast)}\n可用范围：${firstHost} ~ ${lastHost}\n可用主机数：${total}`;
   }
 
+  private parseBaseInput(): number {
+    let raw: string = this.baseValueInput.trim().replace(/_/g, '');
+    if (raw === '' || raw === '-') {
+      return NaN;
+    }
+    let radix: number = 10;
+    if (this.inputBaseMode === 'HEX') {
+      radix = 16;
+      if (raw.toLowerCase().startsWith('0x')) {
+        raw = raw.substring(2);
+      }
+      if (!/^-?[0-9a-fA-F]+$/.test(raw)) {
+        return NaN;
+      }
+    } else if (this.inputBaseMode === 'BIN') {
+      radix = 2;
+      if (raw.toLowerCase().startsWith('0b')) {
+        raw = raw.substring(2);
+      }
+      if (!/^-?[01]+$/.test(raw)) {
+        return NaN;
+      }
+    } else if (this.inputBaseMode === 'OCT') {
+      radix = 8;
+      if (raw.toLowerCase().startsWith('0o')) {
+        raw = raw.substring(2);
+      }
+      if (!/^-?[0-7]+$/.test(raw)) {
+        return NaN;
+      }
+    } else {
+      if (!/^-?[0-9]+$/.test(raw)) {
+        return NaN;
+      }
+    }
+    return parseInt(raw, radix);
+  }
+
   private computeBaseSummary(): string {
-    const raw: string = this.decInput.trim();
-    const num: number = parseInt(raw, 10);
-    if (raw === '' || isNaN(num)) {
-      return '请输入十进制整数（支持负数，例如 -13 或 255）';
+    const num: number = this.parseBaseInput();
+    if (isNaN(num)) {
+      return `请输入有效的 ${this.inputBaseMode} 整数（支持负数；HEX 支持 FF，BIN 支持 1101）`;
     }
     const u8: number = num & 0xff;
     const u16: number = num & 0xffff;
@@ -225,7 +270,7 @@ struct OpsCalcPage {
     const twos8: string = u8.toString(2).padStart(8, '0');
     const twos16: string = u16.toString(2).padStart(16, '0');
 
-    return `十进制：${num}\n十六进制 (16位)：0x${u16.toString(16).toUpperCase().padStart(4, '0')}\n八进制 (无符号16位)：0o${u16.toString(8)}\n8位 原码：${orig8}\n8位 反码：${ones8}\n8位 补码：${twos8}\n16位 补码：${twos16}`;
+    return `十进制 (DEC)：${num}\n十六进制 (16位 HEX)：0x${u16.toString(16).toUpperCase().padStart(4, '0')}\n八进制 (16位 OCT)：0o${u16.toString(8)}\n二进制 (无符号)：0b${(num >>> 0).toString(2)}\n8位 原码：${orig8}\n8位 反码：${ones8}\n8位 补码：${twos8}\n16位 补码：${twos16}`;
   }
 
   private computeStorageSummary(): string {
@@ -403,20 +448,20 @@ struct OpsCalcPage {
         Button('返回')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.BG_PAGE)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             router.back();
           })
         Text('运维触控计算器与字典')
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .fontColor(this.palette().textPrimary)
           .layoutWeight(1)
       }
       .width('100%')
       .padding({ left: 14, right: 14, top: 12, bottom: 10 })
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
 
       // Horizontal 6-Tab Bar
       Scroll() {
@@ -427,8 +472,8 @@ struct OpsCalcPage {
               .fontWeight(this.activeTab === idx ? FontWeight.Bold : FontWeight.Normal)
               .padding({ left: 12, right: 12, top: 7, bottom: 7 })
               .borderRadius(16)
-              .backgroundColor(this.activeTab === idx ? AppColors.PRIMARY : AppColors.BG_CARD)
-              .fontColor(this.activeTab === idx ? Color.White : AppColors.TEXT_SECONDARY)
+              .backgroundColor(this.activeTab === idx ? this.palette().primary : this.palette().bgCard)
+              .fontColor(this.activeTab === idx ? Color.White : this.palette().textSecondary)
               .onClick(() => {
                 this.activeTab = idx;
               })
@@ -465,7 +510,22 @@ struct OpsCalcPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(AppColors.BG_PAGE)
+    .backgroundColor(this.palette().bgPage)
+  }
+
+  @Builder
+  PermBox(checked: boolean, onToggle: (v: boolean) => void) {
+    Row() {
+      Checkbox()
+        .select(checked)
+        .width(22)
+        .height(22)
+        .onChange((v: boolean) => {
+          onToggle(v);
+        })
+    }
+    .width(60)
+    .justifyContent(FlexAlign.Center)
   }
 
   @Builder
@@ -487,8 +547,8 @@ struct OpsCalcPage {
           .layoutWeight(1)
           .height(32)
           .fontSize(11)
-          .backgroundColor(AppColors.PRIMARY_LIGHT)
-          .fontColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primaryLight)
+          .fontColor(this.palette().primary)
           .onClick(() => {
             this.ownerR = true; this.ownerW = true; this.ownerX = true;
             this.groupR = true; this.groupW = false; this.groupX = true;
@@ -498,8 +558,8 @@ struct OpsCalcPage {
           .layoutWeight(1)
           .height(32)
           .fontSize(11)
-          .backgroundColor(AppColors.PRIMARY_LIGHT)
-          .fontColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primaryLight)
+          .fontColor(this.palette().primary)
           .onClick(() => {
             this.ownerR = true; this.ownerW = true; this.ownerX = false;
             this.groupR = true; this.groupW = false; this.groupX = false;
@@ -509,8 +569,8 @@ struct OpsCalcPage {
           .layoutWeight(1)
           .height(32)
           .fontSize(11)
-          .backgroundColor(AppColors.PRIMARY_LIGHT)
-          .fontColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primaryLight)
+          .fontColor(this.palette().primary)
           .onClick(() => {
             this.ownerR = true; this.ownerW = true; this.ownerX = false;
             this.groupR = false; this.groupW = false; this.groupX = false;
@@ -520,49 +580,49 @@ struct OpsCalcPage {
 
       Column({ space: 10 }) {
         Row() {
-          Text('角色').layoutWeight(1).fontSize(13).fontWeight(FontWeight.Bold)
-          Text('读(4)').width(60).textAlign(TextAlign.Center).fontSize(12)
-          Text('写(2)').width(60).textAlign(TextAlign.Center).fontSize(12)
-          Text('执行(1)').width(60).textAlign(TextAlign.Center).fontSize(12)
+          Text('角色').layoutWeight(1).fontSize(13).fontWeight(FontWeight.Bold).fontColor(this.palette().textPrimary)
+          Text('读(4)').width(60).textAlign(TextAlign.Center).fontSize(12).fontColor(this.palette().textSecondary)
+          Text('写(2)').width(60).textAlign(TextAlign.Center).fontSize(12).fontColor(this.palette().textSecondary)
+          Text('执行(1)').width(60).textAlign(TextAlign.Center).fontSize(12).fontColor(this.palette().textSecondary)
         }
         Row() {
-          Text('Owner 拥有者').layoutWeight(1).fontSize(13)
-          Checkbox().select(this.ownerR).width(60).onChange((v: boolean) => { this.ownerR = v; })
-          Checkbox().select(this.ownerW).width(60).onChange((v: boolean) => { this.ownerW = v; })
-          Checkbox().select(this.ownerX).width(60).onChange((v: boolean) => { this.ownerX = v; })
+          Text('Owner 拥有者').layoutWeight(1).fontSize(13).fontColor(this.palette().textPrimary)
+          this.PermBox(this.ownerR, (v: boolean) => { this.ownerR = v; })
+          this.PermBox(this.ownerW, (v: boolean) => { this.ownerW = v; })
+          this.PermBox(this.ownerX, (v: boolean) => { this.ownerX = v; })
         }
         Row() {
-          Text('Group 同组').layoutWeight(1).fontSize(13)
-          Checkbox().select(this.groupR).width(60).onChange((v: boolean) => { this.groupR = v; })
-          Checkbox().select(this.groupW).width(60).onChange((v: boolean) => { this.groupW = v; })
-          Checkbox().select(this.groupX).width(60).onChange((v: boolean) => { this.groupX = v; })
+          Text('Group 同组').layoutWeight(1).fontSize(13).fontColor(this.palette().textPrimary)
+          this.PermBox(this.groupR, (v: boolean) => { this.groupR = v; })
+          this.PermBox(this.groupW, (v: boolean) => { this.groupW = v; })
+          this.PermBox(this.groupX, (v: boolean) => { this.groupX = v; })
         }
         Row() {
-          Text('Other 其他').layoutWeight(1).fontSize(13)
-          Checkbox().select(this.otherR).width(60).onChange((v: boolean) => { this.otherR = v; })
-          Checkbox().select(this.otherW).width(60).onChange((v: boolean) => { this.otherW = v; })
-          Checkbox().select(this.otherX).width(60).onChange((v: boolean) => { this.otherX = v; })
+          Text('Other 其他').layoutWeight(1).fontSize(13).fontColor(this.palette().textPrimary)
+          this.PermBox(this.otherR, (v: boolean) => { this.otherR = v; })
+          this.PermBox(this.otherW, (v: boolean) => { this.otherW = v; })
+          this.PermBox(this.otherX, (v: boolean) => { this.otherX = v; })
         }
       }
       .width('100%')
       .padding(14)
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
       .borderRadius(12)
-      .shadow(CARD_SHADOW)
+      .shadow(getCardShadow(this.isDark))
 
       Row({ space: 8 }) {
         Button('复制命令')
           .layoutWeight(1)
           .height(38)
-          .backgroundColor(AppColors.BG_CARD)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgCard)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             copyToClipboard(`chmod ${this.getChmodOctal()} `, '已复制 chmod 命令');
           })
         Button('保存记录')
           .layoutWeight(1)
           .height(38)
-          .backgroundColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {
             this.saveHistory('chmod', this.getChmodSymbolic(), `chmod ${this.getChmodOctal()}`);
@@ -589,8 +649,8 @@ struct OpsCalcPage {
         .width('100%')
         .padding(12)
         .fontSize(13)
-        .fontColor(AppColors.PRIMARY)
-        .backgroundColor(AppColors.PRIMARY_LIGHT)
+        .fontColor(this.palette().primary)
+        .backgroundColor(this.palette().primaryLight)
         .borderRadius(10)
 
       Row({ space: 6 }) {
@@ -598,8 +658,8 @@ struct OpsCalcPage {
           .layoutWeight(1)
           .height(32)
           .fontSize(11)
-          .backgroundColor(AppColors.BG_CARD)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgCard)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             this.cronMin = '*'; this.cronHour = '*'; this.cronDom = '*'; this.cronMon = '*'; this.cronDow = '*';
           })
@@ -607,8 +667,8 @@ struct OpsCalcPage {
           .layoutWeight(1)
           .height(32)
           .fontSize(11)
-          .backgroundColor(AppColors.BG_CARD)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgCard)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             this.cronMin = '*/5'; this.cronHour = '*'; this.cronDom = '*'; this.cronMon = '*'; this.cronDow = '*';
           })
@@ -616,8 +676,8 @@ struct OpsCalcPage {
           .layoutWeight(1)
           .height(32)
           .fontSize(11)
-          .backgroundColor(AppColors.BG_CARD)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgCard)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             this.cronMin = '0'; this.cronHour = '*'; this.cronDom = '*'; this.cronMon = '*'; this.cronDow = '*';
           })
@@ -628,8 +688,8 @@ struct OpsCalcPage {
           .layoutWeight(1)
           .height(32)
           .fontSize(11)
-          .backgroundColor(AppColors.BG_CARD)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgCard)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             this.cronMin = '0'; this.cronHour = '3'; this.cronDom = '*'; this.cronMon = '*'; this.cronDow = '*';
           })
@@ -637,8 +697,8 @@ struct OpsCalcPage {
           .layoutWeight(1)
           .height(32)
           .fontSize(11)
-          .backgroundColor(AppColors.BG_CARD)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgCard)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             this.cronMin = '0'; this.cronHour = '9'; this.cronDom = '*'; this.cronMon = '*'; this.cronDow = '1';
           })
@@ -646,8 +706,8 @@ struct OpsCalcPage {
           .layoutWeight(1)
           .height(32)
           .fontSize(11)
-          .backgroundColor(AppColors.BG_CARD)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgCard)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             this.cronMin = '0'; this.cronHour = '0'; this.cronDom = '1'; this.cronMon = '*'; this.cronDow = '*';
           })
@@ -655,34 +715,34 @@ struct OpsCalcPage {
 
       Column({ space: 8 }) {
         Row({ space: 8 }) {
-          TextInput({ placeholder: '分', text: this.cronMin }).layoutWeight(1).height(38).onChange((v: string) => { this.cronMin = v; })
-          TextInput({ placeholder: '时', text: this.cronHour }).layoutWeight(1).height(38).onChange((v: string) => { this.cronHour = v; })
-          TextInput({ placeholder: '日', text: this.cronDom }).layoutWeight(1).height(38).onChange((v: string) => { this.cronDom = v; })
-          TextInput({ placeholder: '月', text: this.cronMon }).layoutWeight(1).height(38).onChange((v: string) => { this.cronMon = v; })
-          TextInput({ placeholder: '周', text: this.cronDow }).layoutWeight(1).height(38).onChange((v: string) => { this.cronDow = v; })
+          TextInput({ placeholder: '分', text: this.cronMin }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronMin = v; })
+          TextInput({ placeholder: '时', text: this.cronHour }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronHour = v; })
+          TextInput({ placeholder: '日', text: this.cronDom }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronDom = v; })
+          TextInput({ placeholder: '月', text: this.cronMon }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronMon = v; })
+          TextInput({ placeholder: '周', text: this.cronDow }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronDow = v; })
         }
         Text('顺序：分 (0-59)  时 (0-23)  日 (1-31)  月 (1-12)  周 (0-6)')
           .fontSize(11)
-          .fontColor(AppColors.TEXT_MUTED)
+          .fontColor(this.palette().textMuted)
       }
       .padding(12)
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
       .borderRadius(12)
-      .shadow(CARD_SHADOW)
+      .shadow(getCardShadow(this.isDark))
 
       Row({ space: 8 }) {
         Button('复制 Cron')
           .layoutWeight(1)
           .height(38)
-          .backgroundColor(AppColors.BG_CARD)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgCard)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             copyToClipboard(this.getCronExpr(), '已复制 Cron 表达式');
           })
         Button('保存记录')
           .layoutWeight(1)
           .height(38)
-          .backgroundColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {
             this.saveHistory('cron', this.getCronExpr(), this.getCronDesc());
@@ -697,6 +757,8 @@ struct OpsCalcPage {
       Column({ space: 10 }) {
         TextInput({ placeholder: 'IPv4 地址（如 192.168.1.100）', text: this.cidrIp })
           .height(40)
+          .fontColor(this.palette().textPrimary)
+          .backgroundColor(this.palette().bgInput)
           .onChange((v: string) => {
             this.cidrIp = v;
           })
@@ -705,9 +767,9 @@ struct OpsCalcPage {
           Text(`掩码位：/${this.cidrPrefix}`)
             .fontSize(14)
             .fontWeight(FontWeight.Bold)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .fontColor(this.palette().textPrimary)
           Blank()
-          Text('拖动滑块 (1 ~ 32)').fontSize(11).fontColor(AppColors.TEXT_MUTED)
+          Text('拖动滑块 (1 ~ 32)').fontSize(11).fontColor(this.palette().textMuted)
         }
         .width('100%')
 
@@ -722,9 +784,9 @@ struct OpsCalcPage {
           })
       }
       .padding(14)
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
       .borderRadius(12)
-      .shadow(CARD_SHADOW)
+      .shadow(getCardShadow(this.isDark))
 
       Text(this.computeCidrSummary())
         .width('100%')
@@ -740,15 +802,15 @@ struct OpsCalcPage {
         Button('复制结果')
           .layoutWeight(1)
           .height(38)
-          .backgroundColor(AppColors.BG_CARD)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgCard)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             copyToClipboard(this.computeCidrSummary(), '已复制子网计算结果');
           })
         Button('保存记录')
           .layoutWeight(1)
           .height(38)
-          .backgroundColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {
             this.saveHistory('cidr', `${this.cidrIp}/${this.cidrPrefix}`, this.computeCidrSummary().replace(/\n/g, ' | '));
@@ -761,15 +823,38 @@ struct OpsCalcPage {
   BasePanel() {
     Column({ space: 12 }) {
       Column({ space: 10 }) {
-        Text('进制转换与 8/16 位原反补码计算')
+        Text('四进制输入联动与 8/16 位原反补码计算')
           .fontSize(14)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .fontColor(this.palette().textPrimary)
 
-        TextInput({ placeholder: '输入十进制整数（支持负数，如 -13）', text: this.decInput })
+        Row({ space: 6 }) {
+          ForEach(this.baseModes, (bm: string) => {
+            Button(bm)
+              .layoutWeight(1)
+              .height(32)
+              .fontSize(12)
+              .backgroundColor(this.inputBaseMode === bm ? this.palette().primary : this.palette().bgInput)
+              .fontColor(this.inputBaseMode === bm ? Color.White : this.palette().textSecondary)
+              .onClick(() => {
+                this.inputBaseMode = bm;
+                if (bm === 'HEX' && this.baseValueInput === '-13') {
+                  this.baseValueInput = 'FF';
+                } else if (bm === 'BIN' && (this.baseValueInput === '-13' || this.baseValueInput === 'FF')) {
+                  this.baseValueInput = '1101';
+                } else if (bm === 'OCT' && (this.baseValueInput === '-13' || this.baseValueInput === '1101')) {
+                  this.baseValueInput = '755';
+                }
+              })
+          }, (bm: string) => bm)
+        }
+
+        TextInput({ placeholder: `输入 ${this.inputBaseMode} 整数（支持负数）`, text: this.baseValueInput })
           .height(40)
+          .fontColor(this.palette().textPrimary)
+          .backgroundColor(this.palette().bgInput)
           .onChange((v: string) => {
-            this.decInput = v;
+            this.baseValueInput = v;
           })
 
         Text(this.computeBaseSummary())
@@ -786,36 +871,38 @@ struct OpsCalcPage {
           Button('复制结果')
             .layoutWeight(1)
             .height(36)
-            .backgroundColor(AppColors.BG_PAGE)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .backgroundColor(this.palette().bgInput)
+            .fontColor(this.palette().textPrimary)
             .onClick(() => {
               copyToClipboard(this.computeBaseSummary(), '已复制进制补码结果');
             })
           Button('保存记录')
             .layoutWeight(1)
             .height(36)
-            .backgroundColor(AppColors.PRIMARY)
+            .backgroundColor(this.palette().primary)
             .fontColor(Color.White)
             .onClick(() => {
-              this.saveHistory('base', `DEC ${this.decInput}`, this.computeBaseSummary().replace(/\n/g, ' | '));
+              this.saveHistory('base', `${this.inputBaseMode} ${this.baseValueInput}`, this.computeBaseSummary().replace(/\n/g, ' | '));
             })
         }
       }
       .width('100%')
       .padding(14)
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
       .borderRadius(12)
-      .shadow(CARD_SHADOW)
+      .shadow(getCardShadow(this.isDark))
       .alignItems(HorizontalAlign.Start)
 
       Column({ space: 8 }) {
         Text('存储单位换算 (MB ↔ MiB / GiB)')
           .fontSize(14)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .fontColor(this.palette().textPrimary)
         TextInput({ placeholder: '输入十进制 MB 数值', text: this.storageMbInput })
           .height(38)
           .type(InputType.Number)
+          .fontColor(this.palette().textPrimary)
+          .backgroundColor(this.palette().bgInput)
           .onChange((v: string) => {
             this.storageMbInput = v;
           })
@@ -826,9 +913,9 @@ struct OpsCalcPage {
       }
       .width('100%')
       .padding(14)
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
       .borderRadius(12)
-      .shadow(CARD_SHADOW)
+      .shadow(getCardShadow(this.isDark))
       .alignItems(HorizontalAlign.Start)
     }
   }
@@ -840,10 +927,12 @@ struct OpsCalcPage {
         Text('Base64 / URL 编解码 · MD5 & SHA-256 · UUID')
           .fontSize(14)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .fontColor(this.palette().textPrimary)
 
         TextArea({ placeholder: '输入待编码、解码或哈希的文本...', text: this.rawText })
           .height(80)
+          .fontColor(this.palette().textPrimary)
+          .backgroundColor(this.palette().bgInput)
           .onChange((v: string) => {
             this.rawText = v;
           })
@@ -853,8 +942,8 @@ struct OpsCalcPage {
             .layoutWeight(1)
             .height(32)
             .fontSize(11)
-            .backgroundColor(AppColors.PRIMARY_LIGHT)
-            .fontColor(AppColors.PRIMARY)
+            .backgroundColor(this.palette().primaryLight)
+            .fontColor(this.palette().primary)
             .onClick(() => {
               this.encodedOutput = this.toBase64(this.rawText);
             })
@@ -862,8 +951,8 @@ struct OpsCalcPage {
             .layoutWeight(1)
             .height(32)
             .fontSize(11)
-            .backgroundColor(AppColors.PRIMARY_LIGHT)
-            .fontColor(AppColors.PRIMARY)
+            .backgroundColor(this.palette().primaryLight)
+            .fontColor(this.palette().primary)
             .onClick(() => {
               this.encodedOutput = this.fromBase64(this.rawText);
             })
@@ -871,8 +960,8 @@ struct OpsCalcPage {
             .layoutWeight(1)
             .height(32)
             .fontSize(11)
-            .backgroundColor(AppColors.BG_PAGE)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .backgroundColor(this.palette().bgInput)
+            .fontColor(this.palette().textPrimary)
             .onClick(() => {
               this.encodedOutput = encodeURIComponent(this.rawText);
             })
@@ -880,8 +969,8 @@ struct OpsCalcPage {
             .layoutWeight(1)
             .height(32)
             .fontSize(11)
-            .backgroundColor(AppColors.BG_PAGE)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .backgroundColor(this.palette().bgInput)
+            .fontColor(this.palette().textPrimary)
             .onClick(() => {
               try {
                 this.encodedOutput = decodeURIComponent(this.rawText);
@@ -896,7 +985,7 @@ struct OpsCalcPage {
             .layoutWeight(1)
             .height(34)
             .fontSize(12)
-            .backgroundColor(AppColors.PRIMARY)
+            .backgroundColor(this.palette().primary)
             .fontColor(Color.White)
             .onClick(() => {
               this.computeDigest('MD5', this.rawText);
@@ -905,7 +994,7 @@ struct OpsCalcPage {
             .layoutWeight(1)
             .height(34)
             .fontSize(12)
-            .backgroundColor(AppColors.PRIMARY)
+            .backgroundColor(this.palette().primary)
             .fontColor(Color.White)
             .onClick(() => {
               this.computeDigest('SHA256', this.rawText);
@@ -938,29 +1027,31 @@ struct OpsCalcPage {
       }
       .width('100%')
       .padding(14)
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
       .borderRadius(12)
-      .shadow(CARD_SHADOW)
+      .shadow(getCardShadow(this.isDark))
       .alignItems(HorizontalAlign.Start)
 
       Column({ space: 10 }) {
         Text('Unix 时间戳 ↔ 日期双向互转')
           .fontSize(14)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .fontColor(this.palette().textPrimary)
 
         Row({ space: 8 }) {
           TextInput({ placeholder: '输入10位或13位时间戳', text: this.tsInput })
             .layoutWeight(1)
             .height(38)
             .type(InputType.Number)
+            .fontColor(this.palette().textPrimary)
+            .backgroundColor(this.palette().bgInput)
             .onChange((v: string) => {
               this.tsInput = v;
             })
           Button('转日期')
             .height(38)
             .fontSize(12)
-            .backgroundColor(AppColors.PRIMARY)
+            .backgroundColor(this.palette().primary)
             .fontColor(Color.White)
             .onClick(() => {
               const n: number = parseInt(this.tsInput.trim(), 10);
@@ -981,14 +1072,16 @@ struct OpsCalcPage {
           TextInput({ placeholder: 'YYYY-MM-DD HH:mm:ss', text: this.dateInput })
             .layoutWeight(1)
             .height(38)
+            .fontColor(this.palette().textPrimary)
+            .backgroundColor(this.palette().bgInput)
             .onChange((v: string) => {
               this.dateInput = v;
             })
           Button('转秒数')
             .height(38)
             .fontSize(12)
-            .backgroundColor(AppColors.PRIMARY_LIGHT)
-            .fontColor(AppColors.PRIMARY)
+            .backgroundColor(this.palette().primaryLight)
+            .fontColor(this.palette().primary)
             .onClick(() => {
               const parsed: number = Date.parse(this.dateInput.trim().replace(' ', 'T'));
               if (isNaN(parsed)) {
@@ -1005,9 +1098,9 @@ struct OpsCalcPage {
       }
       .width('100%')
       .padding(14)
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
       .borderRadius(12)
-      .shadow(CARD_SHADOW)
+      .shadow(getCardShadow(this.isDark))
       .alignItems(HorizontalAlign.Start)
     }
   }
@@ -1017,7 +1110,8 @@ struct OpsCalcPage {
     Column({ space: 10 }) {
       TextInput({ placeholder: '搜索状态码或端口（如 502、3306、Redis）...', text: this.dictQuery })
         .height(40)
-        .backgroundColor(AppColors.BG_CARD)
+        .fontColor(this.palette().textPrimary)
+        .backgroundColor(this.palette().bgCard)
         .onChange((val: string) => {
           this.dictQuery = val;
         })
@@ -1028,8 +1122,8 @@ struct OpsCalcPage {
             .fontSize(12)
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .borderRadius(14)
-            .backgroundColor(this.dictFilter === f ? AppColors.PRIMARY : AppColors.BG_CARD)
-            .fontColor(this.dictFilter === f ? Color.White : AppColors.TEXT_SECONDARY)
+            .backgroundColor(this.dictFilter === f ? this.palette().primary : this.palette().bgCard)
+            .fontColor(this.dictFilter === f ? Color.White : this.palette().textSecondary)
             .onClick(() => {
               this.dictFilter = f;
             })
@@ -1058,26 +1152,26 @@ struct OpsCalcPage {
               .textAlign(TextAlign.Center)
               .padding({ top: 6, bottom: 6 })
               .borderRadius(8)
-              .backgroundColor(entry.kind === 'HTTP' ? AppColors.PRIMARY_LIGHT : AppColors.WARNING_BG)
-              .fontColor(entry.kind === 'HTTP' ? AppColors.PRIMARY : AppColors.WARNING)
+              .backgroundColor(entry.kind === 'HTTP' ? this.palette().primaryLight : this.palette().warningBg)
+              .fontColor(entry.kind === 'HTTP' ? this.palette().primary : AppColors.WARNING)
 
             Column({ space: 2 }) {
               Text(entry.title)
                 .fontSize(14)
                 .fontWeight(FontWeight.Bold)
-                .fontColor(AppColors.TEXT_PRIMARY)
+                .fontColor(this.palette().textPrimary)
               Text(entry.detail)
                 .fontSize(12)
-                .fontColor(AppColors.TEXT_SECONDARY)
+                .fontColor(this.palette().textSecondary)
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
           }
           .width('100%')
           .padding(12)
-          .backgroundColor(AppColors.BG_CARD)
+          .backgroundColor(this.palette().bgCard)
           .borderRadius(12)
-          .shadow(CARD_SHADOW)
+          .shadow(getCardShadow(this.isDark))
           .onClick(() => {
             copyToClipboard(`${entry.code} ${entry.title}: ${entry.detail}`, `已复制 ${entry.code}`);
           })

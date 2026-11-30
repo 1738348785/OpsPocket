@@ -68,6 +68,7 @@ export class PrefsHelper {
       await this.setString('bridge_token', 'opspocket-dev-token');
       await this.setString('run_mode', 'sandbox');
       await this.setNumber('terminal_font_size', 13);
+      await this.setBoolean('dark_mode', false);
       await this.setBoolean('simulate_load_error', false);
       await this.setString('profile_name', 'OpsPocket');
       await this.setString('profile_role', 'HarmonyOS / Linux 全栈运维');
@@ -148,6 +149,14 @@ export class PrefsHelper {
 
   async setSimulateLoadError(enabled: boolean): Promise<void> {
     await this.setBoolean('simulate_load_error', enabled);
+  }
+
+  async getDarkMode(): Promise<boolean> {
+    return await this.getBoolean('dark_mode', false);
+  }
+
+  async setDarkMode(isDark: boolean): Promise<void> {
+    await this.setBoolean('dark_mode', isDark);
   }
 
   async getBridgeUrl(): Promise<string> {

@@ -1,6 +1,7 @@
 import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
-import { AppColors, CARD_SHADOW, PAGE_SIZE, Routes, SNIPPET_CATEGORIES, SnippetRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { AppColors, PAGE_SIZE, Routes, SNIPPET_CATEGORIES, SnippetRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, delayMs, showToast } from '../../common/Utils';
 import { CommandBugDao } from '../../database/CommandBugDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
@@ -10,6 +11,7 @@ import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../componen
 @Component
 export struct SnippetBugTab {
   @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
+  @StorageProp('darkMode') isDark: boolean = false;
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
   @State currentKind: EntryKind = 'macro';
@@ -21,6 +23,10 @@ export struct SnippetBugTab {
   @State errorMsg: string = '';
   @State hasMore: boolean = true;
   @State offsetCount: number = 0;
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
 
   aboutToAppear(): void {
     this.loadInitial();
@@ -110,14 +116,14 @@ export struct SnippetBugTab {
         Text('指令与排错库')
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .fontColor(this.palette().textPrimary)
           .layoutWeight(1)
 
         Button('搜索')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.BG_PAGE)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             router.pushUrl({ url: Routes.GLOBAL_SEARCH });
           })
@@ -125,7 +131,7 @@ export struct SnippetBugTab {
         Button('+ 新建')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {
             const routeParams: SnippetRouteParams = { kind: this.currentKind };
@@ -137,7 +143,7 @@ export struct SnippetBugTab {
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 14, bottom: 10 })
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
 
       // Kind Segmented Switch
       Row({ space: 8 }) {
@@ -145,8 +151,8 @@ export struct SnippetBugTab {
           .layoutWeight(1)
           .height(36)
           .fontSize(13)
-          .backgroundColor(this.currentKind === 'macro' ? AppColors.PRIMARY : AppColors.BG_CARD)
-          .fontColor(this.currentKind === 'macro' ? Color.White : AppColors.TEXT_SECONDARY)
+          .backgroundColor(this.currentKind === 'macro' ? this.palette().primary : this.palette().bgCard)
+          .fontColor(this.currentKind === 'macro' ? Color.White : this.palette().textSecondary)
           .onClick(() => {
             this.currentKind = 'macro';
             this.loadInitial();
@@ -156,8 +162,8 @@ export struct SnippetBugTab {
           .layoutWeight(1)
           .height(36)
           .fontSize(13)
-          .backgroundColor(this.currentKind === 'bug' ? AppColors.PRIMARY : AppColors.BG_CARD)
-          .fontColor(this.currentKind === 'bug' ? Color.White : AppColors.TEXT_SECONDARY)
+          .backgroundColor(this.currentKind === 'bug' ? this.palette().primary : this.palette().bgCard)
+          .fontColor(this.currentKind === 'bug' ? Color.White : this.palette().textSecondary)
           .onClick(() => {
             this.currentKind = 'bug';
             this.loadInitial();
@@ -173,8 +179,8 @@ export struct SnippetBugTab {
               .fontSize(12)
               .padding({ left: 12, right: 12, top: 6, bottom: 6 })
               .borderRadius(14)
-              .backgroundColor(this.selectedCategory === cat ? AppColors.PRIMARY_LIGHT : AppColors.BG_CARD)
-              .fontColor(this.selectedCategory === cat ? AppColors.PRIMARY : AppColors.TEXT_SECONDARY)
+              .backgroundColor(this.selectedCategory === cat ? this.palette().primaryLight : this.palette().bgCard)
+              .fontColor(this.selectedCategory === cat ? this.palette().primary : this.palette().textSecondary)
               .onClick(() => {
                 this.selectedCategory = cat;
                 this.loadInitial();
@@ -218,130 +224,132 @@ export struct SnippetBugTab {
             .width('100%')
             .height('100%')
           } else {
-            List({ space: 10 }) {
-              ForEach(this.items, (item: CommandBugItem) => {
-                ListItem() {
-                  Column({ space: 8 }) {
-                    Row({ space: 8 }) {
-                      Text(item.category)
-                        .fontSize(11)
-                        .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                        .borderRadius(6)
-                        .backgroundColor(AppColors.PRIMARY_LIGHT)
-                        .fontColor(AppColors.PRIMARY)
-
-                      Text(item.title)
-                        .fontSize(15)
-                        .fontWeight(FontWeight.Bold)
-                        .fontColor(AppColors.TEXT_PRIMARY)
-                        .layoutWeight(1)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-                      if (item.kind === 'bug') {
-                        Text(item.status === 'resolved' ? '已解决' : '排查中')
+            Column() {
+              List({ space: 10 }) {
+                ForEach(this.items, (item: CommandBugItem) => {
+                  ListItem() {
+                    Column({ space: 8 }) {
+                      Row({ space: 8 }) {
+                        Text(item.category)
                           .fontSize(11)
                           .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                          .borderRadius(10)
-                          .backgroundColor(item.status === 'resolved' ? AppColors.SUCCESS_BG : AppColors.WARNING_BG)
-                          .fontColor(item.status === 'resolved' ? AppColors.SUCCESS : AppColors.WARNING)
+                          .borderRadius(6)
+                          .backgroundColor(this.palette().primaryLight)
+                          .fontColor(this.palette().primary)
+
+                        Text(item.title)
+                          .fontSize(15)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(this.palette().textPrimary)
+                          .layoutWeight(1)
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                        if (item.kind === 'bug') {
+                          Text(item.status === 'resolved' ? '已解决' : '排查中')
+                            .fontSize(11)
+                            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                            .borderRadius(10)
+                            .backgroundColor(item.status === 'resolved' ? this.palette().successBg : this.palette().warningBg)
+                            .fontColor(item.status === 'resolved' ? AppColors.SUCCESS : AppColors.WARNING)
+                            .onClick(async () => {
+                              const nextStatus: BugStatus = item.status === 'resolved' ? 'open' : 'resolved';
+                              await CommandBugDao.toggleStatus(item.id, nextStatus);
+                              showToast(nextStatus === 'resolved' ? '已标记为已解决' : '已切换为排查中');
+                              await this.loadInitial();
+                            })
+                        }
+                      }
+
+                      Text(item.commandText)
+                        .width('100%')
+                        .padding(8)
+                        .fontSize(12)
+                        .fontFamily('monospace')
+                        .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+                        .backgroundColor(AppColors.BG_TERMINAL)
+                        .borderRadius(8)
+                        .maxLines(2)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                      if (item.note !== '') {
+                        Text(item.note)
+                          .fontSize(12)
+                          .fontColor(this.palette().textSecondary)
+                          .maxLines(2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      }
+
+                      Row({ space: 8 }) {
+                        Button('复制')
+                          .height(30)
+                          .fontSize(11)
+                          .backgroundColor(this.palette().bgInput)
+                          .fontColor(this.palette().textPrimary)
+                          .onClick(() => {
+                            copyToClipboard(item.commandText, '命令已复制');
+                          })
+
+                        Button('发往终端')
+                          .height(30)
+                          .fontSize(11)
+                          .backgroundColor(this.palette().primaryLight)
+                          .fontColor(this.palette().primary)
+                          .onClick(() => {
+                            const routeParams: TerminalRouteParams = { initialCommand: item.commandText };
+                            router.pushUrl({
+                              url: Routes.TERMINAL,
+                              params: routeParams
+                            });
+                          })
+
+                        Blank()
+
+                        Text(item.isFavorite ? '★ 已收藏' : '☆ 收藏')
+                          .fontSize(12)
+                          .fontColor(item.isFavorite ? AppColors.WARNING : this.palette().textMuted)
                           .onClick(async () => {
-                            const nextStatus: BugStatus = item.status === 'resolved' ? 'open' : 'resolved';
-                            await CommandBugDao.toggleStatus(item.id, nextStatus);
-                            showToast(nextStatus === 'resolved' ? '已标记为已解决' : '已切换为排查中');
+                            await CommandBugDao.toggleFavorite(item.id, !item.isFavorite);
+                            showToast(item.isFavorite ? '已取消收藏' : '已加入收藏');
                             await this.loadInitial();
                           })
                       }
-                    }
-
-                    Text(item.commandText)
                       .width('100%')
-                      .padding(8)
-                      .fontSize(12)
-                      .fontFamily('monospace')
-                      .fontColor(AppColors.TEXT_TERMINAL_CYAN)
-                      .backgroundColor(AppColors.BG_TERMINAL)
-                      .borderRadius(8)
-                      .maxLines(2)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-                    if (item.note !== '') {
-                      Text(item.note)
-                        .fontSize(12)
-                        .fontColor(AppColors.TEXT_SECONDARY)
-                        .maxLines(2)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    }
-
-                    Row({ space: 8 }) {
-                      Button('复制')
-                        .height(30)
-                        .fontSize(11)
-                        .backgroundColor(AppColors.BG_PAGE)
-                        .fontColor(AppColors.TEXT_PRIMARY)
-                        .onClick(() => {
-                          copyToClipboard(item.commandText, '命令已复制');
-                        })
-
-                      Button('发往终端')
-                        .height(30)
-                        .fontSize(11)
-                        .backgroundColor(AppColors.PRIMARY_LIGHT)
-                        .fontColor(AppColors.PRIMARY)
-                        .onClick(() => {
-                          const routeParams: TerminalRouteParams = { initialCommand: item.commandText };
-                          router.pushUrl({
-                            url: Routes.TERMINAL,
-                            params: routeParams
-                          });
-                        })
-
-                      Blank()
-
-                      Text(item.isFavorite ? '★ 已收藏' : '☆ 收藏')
-                        .fontSize(12)
-                        .fontColor(item.isFavorite ? AppColors.WARNING : AppColors.TEXT_MUTED)
-                        .onClick(async () => {
-                          await CommandBugDao.toggleFavorite(item.id, !item.isFavorite);
-                          showToast(item.isFavorite ? '已取消收藏' : '已加入收藏');
-                          await this.loadInitial();
-                        })
                     }
                     .width('100%')
+                    .padding(14)
+                    .backgroundColor(this.palette().bgCard)
+                    .borderRadius(12)
+                    .shadow(getCardShadow(this.isDark))
+                    .alignItems(HorizontalAlign.Start)
+                    .onClick(() => {
+                      const routeParams: SnippetRouteParams = { id: item.id, kind: item.kind };
+                      router.pushUrl({
+                        url: Routes.SNIPPET_DETAIL,
+                        params: routeParams
+                      });
+                    })
                   }
-                  .width('100%')
-                  .padding(14)
-                  .backgroundColor(AppColors.BG_CARD)
-                  .borderRadius(12)
-                  .shadow(CARD_SHADOW)
-                  .alignItems(HorizontalAlign.Start)
-                  .onClick(() => {
-                    const routeParams: SnippetRouteParams = { id: item.id, kind: item.kind };
-                    router.pushUrl({
-                      url: Routes.SNIPPET_DETAIL,
-                      params: routeParams
-                    });
-                  })
-                }
-                .swipeAction({ end: this.SwipeDeleteAction(item) })
-              }, (item: CommandBugItem) => `${item.id}_${item.updatedAt}_${item.status}_${item.isFavorite}`)
-
-              ListItem() {
-                Text(this.hasMore ? '上拉触底加载更多...' : '— 已加载全部条目 —')
-                  .width('100%')
-                  .textAlign(TextAlign.Center)
-                  .fontSize(12)
-                  .fontColor(AppColors.TEXT_MUTED)
-                  .padding({ top: 10, bottom: 18 })
+                  .swipeAction({ end: this.SwipeDeleteAction(item) })
+                }, (item: CommandBugItem) => `${item.id}_${item.updatedAt}_${item.status}_${item.isFavorite}`)
               }
+              .width('100%')
+              .layoutWeight(1)
+              .lanes(isWideScreen(this.currentBreakpoint) ? 2 : 1, 12)
+              .padding({ left: 14, right: 14 })
+              .onReachEnd(() => {
+                this.loadMore();
+              })
+
+              Text(this.hasMore ? '上拉触底加载更多条目...' : `— 已加载全部 ${this.items.length} 条记录 —`)
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .fontSize(11)
+                .fontColor(this.palette().textMuted)
+                .padding({ top: 6, bottom: 8 })
             }
             .width('100%')
-            .layoutWeight(1)
-            .lanes(isWideScreen(this.currentBreakpoint) ? 2 : 1, 12)
-            .padding({ left: 14, right: 14 })
-            .onReachEnd(() => {
-              this.loadMore();
-            })
+            .height('100%')
           }
         }
         .layoutWeight(1)
@@ -353,6 +361,6 @@ export struct SnippetBugTab {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(AppColors.BG_PAGE)
+    .backgroundColor(this.palette().bgPage)
   }
 }

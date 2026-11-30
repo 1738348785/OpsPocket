@@ -1,5 +1,5 @@
 import { BreakpointSystem, isWideScreen } from '../common/BreakpointSystem';
-import { AppColors } from '../common/Constants';
+import { ThemePalette, getPalette } from '../common/ThemeManager';
 import { HostListTab } from './host/HostListTab';
 import { SnippetBugTab } from './snippet/SnippetBugTab';
 import { AgentChatTab } from './agent/AgentChatTab';
@@ -10,6 +10,7 @@ import { ProfileTab } from './profile/ProfileTab';
 @Component
 struct Index {
   @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
+  @StorageProp('darkMode') isDark: boolean = false;
   @State currentIndex: number = 0;
   @State refreshTick: number = 0;
   private tabsController: TabsController = new TabsController();
@@ -26,6 +27,10 @@ struct Index {
     this.refreshTick += 1;
   }
 
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
+
   @Builder
   TabBarItem(index: number, iconText: string, label: string) {
     Column({ space: 3 }) {
@@ -35,12 +40,12 @@ struct Index {
         .fontFamily('monospace')
         .padding({ left: 10, right: 10, top: 3, bottom: 3 })
         .borderRadius(12)
-        .backgroundColor(this.currentIndex === index ? AppColors.PRIMARY_LIGHT : Color.Transparent)
-        .fontColor(this.currentIndex === index ? AppColors.PRIMARY : AppColors.TEXT_MUTED)
+        .backgroundColor(this.currentIndex === index ? this.palette().primaryLight : Color.Transparent)
+        .fontColor(this.currentIndex === index ? this.palette().primary : this.palette().textMuted)
       Text(label)
         .fontSize(11)
         .fontWeight(this.currentIndex === index ? FontWeight.Bold : FontWeight.Normal)
-        .fontColor(this.currentIndex === index ? AppColors.PRIMARY : AppColors.TEXT_MUTED)
+        .fontColor(this.currentIndex === index ? this.palette().primary : this.palette().textMuted)
     }
     .width('100%')
     .height(isWideScreen(this.currentBreakpoint) ? 72 : '100%')
@@ -48,8 +53,8 @@ struct Index {
     .alignItems(HorizontalAlign.Center)
     .border(
       isWideScreen(this.currentBreakpoint)
-        ? { width: { right: 0.5 }, color: AppColors.BORDER }
-        : { width: { top: 0.5 }, color: AppColors.BORDER }
+        ? { width: { right: 0.5 }, color: this.palette().border }
+        : { width: { top: 0.5 }, color: this.palette().border }
     )
   }
 
@@ -86,8 +91,8 @@ struct Index {
     .vertical(isWideScreen(this.currentBreakpoint))
     .barWidth(isWideScreen(this.currentBreakpoint) ? 82 : '100%')
     .barHeight(isWideScreen(this.currentBreakpoint) ? '100%' : 60)
-    .barBackgroundColor(AppColors.BG_CARD)
-    .backgroundColor(AppColors.BG_PAGE)
+    .barBackgroundColor(this.palette().bgCard)
+    .backgroundColor(this.palette().bgPage)
     .onChange((idx: number) => {
       this.currentIndex = idx;
       this.refreshTick += 1;

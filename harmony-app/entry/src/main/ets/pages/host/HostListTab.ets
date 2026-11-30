@@ -1,6 +1,7 @@
 import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
-import { AppColors, CARD_SHADOW, HOST_GROUPS, PAGE_SIZE, ProbeRouteParams, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { AppColors, HOST_GROUPS, PAGE_SIZE, ProbeRouteParams, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { delayMs, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
@@ -11,6 +12,7 @@ import { HostEditDialog } from '../../components/EditConfirmDialog';
 @Component
 export struct HostListTab {
   @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
+  @StorageProp('darkMode') isDark: boolean = false;
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
   @State hosts: HostItem[] = [];
@@ -32,6 +34,10 @@ export struct HostListTab {
 
   onTickChanged(): void {
     this.loadInitial();
+  }
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
   }
 
   async loadInitial(): Promise<void> {
@@ -130,10 +136,10 @@ export struct HostListTab {
           Text('OpsPocket 主机')
             .fontSize(20)
             .fontWeight(FontWeight.Bold)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .fontColor(this.palette().textPrimary)
           Text('SSH 远程网关 · 本地仿真演练沙箱')
             .fontSize(12)
-            .fontColor(AppColors.TEXT_SECONDARY)
+            .fontColor(this.palette().textSecondary)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -141,8 +147,8 @@ export struct HostListTab {
         Button('搜索')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.BG_PAGE)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             router.pushUrl({ url: Routes.GLOBAL_SEARCH });
           })
@@ -150,7 +156,7 @@ export struct HostListTab {
         Button('+ 新增')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {
             this.openHostDialog(createDefaultHost(), false);
@@ -158,7 +164,7 @@ export struct HostListTab {
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 14, bottom: 10 })
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
 
       // Group filter pills
       Row({ space: 8 }) {
@@ -167,8 +173,8 @@ export struct HostListTab {
             .fontSize(13)
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .borderRadius(16)
-            .backgroundColor(this.selectedGroup === grp ? AppColors.PRIMARY : AppColors.BG_CARD)
-            .fontColor(this.selectedGroup === grp ? Color.White : AppColors.TEXT_SECONDARY)
+            .backgroundColor(this.selectedGroup === grp ? this.palette().primary : this.palette().bgCard)
+            .fontColor(this.selectedGroup === grp ? Color.White : this.palette().textSecondary)
             .onClick(() => {
               this.selectedGroup = grp;
               this.loadInitial();
@@ -205,133 +211,136 @@ export struct HostListTab {
             .width('100%')
             .height('100%')
           } else {
-            List({ space: 10 }) {
-              ForEach(this.hosts, (item: HostItem) => {
-                ListItem() {
-                  Column({ space: 8 }) {
-                    Row({ space: 8 }) {
-                      Text(item.mode === 'sandbox' ? '沙箱' : 'SSH')
-                        .fontSize(11)
-                        .fontWeight(FontWeight.Bold)
-                        .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                        .borderRadius(6)
-                        .backgroundColor(item.mode === 'sandbox' ? AppColors.SUCCESS_BG : AppColors.PRIMARY_LIGHT)
-                        .fontColor(item.mode === 'sandbox' ? AppColors.SUCCESS : AppColors.PRIMARY)
+            Column() {
+              List({ space: 10 }) {
+                ForEach(this.hosts, (item: HostItem) => {
+                  ListItem() {
+                    Column({ space: 8 }) {
+                      Row({ space: 8 }) {
+                        Text(item.mode === 'sandbox' ? '沙箱' : (item.authType === 'key' ? 'SSH·密钥' : 'SSH·密码'))
+                          .fontSize(11)
+                          .fontWeight(FontWeight.Bold)
+                          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                          .borderRadius(6)
+                          .backgroundColor(item.mode === 'sandbox' ? this.palette().successBg : this.palette().primaryLight)
+                          .fontColor(item.mode === 'sandbox' ? AppColors.SUCCESS : this.palette().primary)
 
-                      Text(item.name)
-                        .fontSize(15)
-                        .fontWeight(FontWeight.Bold)
-                        .fontColor(AppColors.TEXT_PRIMARY)
-                        .layoutWeight(1)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        Text(item.name)
+                          .fontSize(15)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(this.palette().textPrimary)
+                          .layoutWeight(1)
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-                      Text(item.isPinned ? '已置顶' : '置顶')
-                        .fontSize(11)
-                        .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                        .borderRadius(10)
-                        .backgroundColor(item.isPinned ? AppColors.WARNING_BG : AppColors.BG_PAGE)
-                        .fontColor(item.isPinned ? AppColors.WARNING : AppColors.TEXT_MUTED)
-                        .onClick(async () => {
-                          await HostDao.togglePin(item.id, !item.isPinned);
-                          showToast(item.isPinned ? '已取消置顶' : '已置顶主机');
-                          await this.loadInitial();
-                        })
+                        Text(item.isPinned ? '已置顶' : '置顶')
+                          .fontSize(11)
+                          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                          .borderRadius(10)
+                          .backgroundColor(item.isPinned ? this.palette().warningBg : this.palette().bgInput)
+                          .fontColor(item.isPinned ? AppColors.WARNING : this.palette().textMuted)
+                          .onClick(async () => {
+                            await HostDao.togglePin(item.id, !item.isPinned);
+                            showToast(item.isPinned ? '已取消置顶' : '已置顶主机');
+                            await this.loadInitial();
+                          })
+                      }
+                      .width('100%')
+
+                      Text(`${item.username}@${item.host}:${item.port}  ·  ${item.groupName}`)
+                        .fontSize(12)
+                        .fontFamily('monospace')
+                        .fontColor(this.palette().textSecondary)
+
+                      if (item.remark !== '') {
+                        Text(item.remark)
+                          .fontSize(12)
+                          .fontColor(this.palette().textMuted)
+                          .maxLines(2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      }
+
+                      Row({ space: 8 }) {
+                        Button('打开终端')
+                          .layoutWeight(1)
+                          .height(34)
+                          .fontSize(12)
+                          .backgroundColor(AppColors.BG_TERMINAL)
+                          .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+                          .onClick(() => {
+                            const routeParams: TerminalRouteParams = { hostId: item.id };
+                            router.pushUrl({
+                              url: Routes.TERMINAL,
+                              params: routeParams
+                            });
+                          })
+
+                        Button('SFTP 文件')
+                          .layoutWeight(1)
+                          .height(34)
+                          .fontSize(12)
+                          .backgroundColor(this.palette().primaryLight)
+                          .fontColor(this.palette().primary)
+                          .onClick(() => {
+                            const routeParams: SftpRouteParams = { hostId: item.id };
+                            router.pushUrl({
+                              url: Routes.SFTP,
+                              params: routeParams
+                            });
+                          })
+
+                        Button('测连通')
+                          .height(34)
+                          .fontSize(12)
+                          .backgroundColor(this.palette().bgInput)
+                          .fontColor(this.palette().textPrimary)
+                          .onClick(() => {
+                            const routeParams: ProbeRouteParams = { host: item.host, port: item.port };
+                            router.pushUrl({
+                              url: Routes.NET_PROBE,
+                              params: routeParams
+                            });
+                          })
+
+                        Button('编辑')
+                          .height(34)
+                          .fontSize(12)
+                          .backgroundColor(this.palette().bgInput)
+                          .fontColor(this.palette().textSecondary)
+                          .onClick(() => {
+                            this.openHostDialog(item, true);
+                          })
+                      }
+                      .width('100%')
                     }
                     .width('100%')
-
-                    Text(`${item.username}@${item.host}:${item.port}  ·  ${item.groupName}`)
-                      .fontSize(12)
-                      .fontFamily('monospace')
-                      .fontColor(AppColors.TEXT_SECONDARY)
-
-                    if (item.remark !== '') {
-                      Text(item.remark)
-                        .fontSize(12)
-                        .fontColor(AppColors.TEXT_MUTED)
-                        .maxLines(2)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    }
-
-                    Row({ space: 8 }) {
-                      Button('打开终端')
-                        .layoutWeight(1)
-                        .height(34)
-                        .fontSize(12)
-                        .backgroundColor(AppColors.BG_TERMINAL)
-                        .fontColor(AppColors.TEXT_TERMINAL_CYAN)
-                        .onClick(() => {
-                          const routeParams: TerminalRouteParams = { hostId: item.id };
-                          router.pushUrl({
-                            url: Routes.TERMINAL,
-                            params: routeParams
-                          });
-                        })
-
-                      Button('SFTP 文件')
-                        .layoutWeight(1)
-                        .height(34)
-                        .fontSize(12)
-                        .backgroundColor(AppColors.PRIMARY_LIGHT)
-                        .fontColor(AppColors.PRIMARY)
-                        .onClick(() => {
-                          const routeParams: SftpRouteParams = { hostId: item.id };
-                          router.pushUrl({
-                            url: Routes.SFTP,
-                            params: routeParams
-                          });
-                        })
-
-                      Button('测连通')
-                        .height(34)
-                        .fontSize(12)
-                        .backgroundColor(AppColors.BG_PAGE)
-                        .fontColor(AppColors.TEXT_PRIMARY)
-                        .onClick(() => {
-                          const routeParams: ProbeRouteParams = { host: item.host, port: item.port };
-                          router.pushUrl({
-                            url: Routes.NET_PROBE,
-                            params: routeParams
-                          });
-                        })
-
-                      Button('编辑')
-                        .height(34)
-                        .fontSize(12)
-                        .backgroundColor(AppColors.BG_PAGE)
-                        .fontColor(AppColors.TEXT_SECONDARY)
-                        .onClick(() => {
-                          this.openHostDialog(item, true);
-                        })
-                    }
-                    .width('100%')
+                    .padding(14)
+                    .backgroundColor(this.palette().bgCard)
+                    .borderRadius(12)
+                    .shadow(getCardShadow(this.isDark))
+                    .alignItems(HorizontalAlign.Start)
                   }
-                  .width('100%')
-                  .padding(14)
-                  .backgroundColor(AppColors.BG_CARD)
-                  .borderRadius(12)
-                  .shadow(CARD_SHADOW)
-                  .alignItems(HorizontalAlign.Start)
-                }
-                .swipeAction({ end: this.SwipeDeleteButton(item) })
-              }, (item: HostItem) => `${item.id}_${item.updatedAt}_${item.isPinned}`)
-
-              ListItem() {
-                Text(this.hasMore ? '上拉触底加载更多...' : '— 已加载全部主机 —')
-                  .width('100%')
-                  .textAlign(TextAlign.Center)
-                  .fontSize(12)
-                  .fontColor(AppColors.TEXT_MUTED)
-                  .padding({ top: 10, bottom: 18 })
+                  .swipeAction({ end: this.SwipeDeleteButton(item) })
+                }, (item: HostItem) => `${item.id}_${item.updatedAt}_${item.isPinned}_${item.authType}`)
               }
+              .width('100%')
+              .layoutWeight(1)
+              .lanes(isWideScreen(this.currentBreakpoint) ? 2 : 1, 12)
+              .padding({ left: 14, right: 14, top: 4 })
+              .onReachEnd(() => {
+                this.loadMore();
+              })
+
+              // Full-width footer outside 2-column lanes
+              Text(this.hasMore ? '上拉触底加载更多主机...' : `— 已加载全部 ${this.hosts.length} 台主机 —`)
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .fontSize(11)
+                .fontColor(this.palette().textMuted)
+                .padding({ top: 6, bottom: 8 })
             }
             .width('100%')
-            .layoutWeight(1)
-            .lanes(isWideScreen(this.currentBreakpoint) ? 2 : 1, 12)
-            .padding({ left: 14, right: 14, top: 4 })
-            .onReachEnd(() => {
-              this.loadMore();
-            })
+            .height('100%')
           }
         }
         .layoutWeight(1)
@@ -343,6 +352,6 @@ export struct HostListTab {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(AppColors.BG_PAGE)
+    .backgroundColor(this.palette().bgPage)
   }
 }

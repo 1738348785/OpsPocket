@@ -6,6 +6,12 @@ export interface TerminalLine {
   color: string;
 }
 
+export interface StreamChunkResult {
+  completedLines: TerminalLine[];
+  pendingLine: TerminalLine | null;
+  nextId: number;
+}
+
 function resolveSemanticColor(line: string, ansiColor: string): string {
   if (ansiColor !== '') {
     return ansiColor;
@@ -90,4 +96,57 @@ export function parseAnsiTextToLines(raw: string, nextIdStart: number): Terminal
     currentId += 1;
   }
   return out;
+}
+
+export function appendAnsiStreamChunk(
+  rawChunk: string,
+  prevPending: TerminalLine | null,
+  nextIdStart: number
+): StreamChunkResult {
+  const normalized: string = rawChunk.replace(/\r\n/g, '\n');
+  const endsWithNewline: boolean = normalized.endsWith('\n');
+  const prefixText: string = prevPending !== null ? prevPending.text : '';
+  const combined: string = `${prefixText}${normalized}`;
+  const segments: string[] = combined.split('\n');
+  const completed: TerminalLine[] = [];
+  let currentId: number = nextIdStart;
+
+  const completedEnd: number = endsWithNewline ? segments.length : segments.length - 1;
+  for (let i = 0; i < completedEnd; i++) {
+    const seg: string = segments[i];
+    if (i === completedEnd - 1 && seg === '' && endsWithNewline) {
+      continue;
+    }
+    const ansiColor: string = detectSgrColor(seg);
+    const cleanText: string = stripAnsiSequences(seg);
+    completed.push({
+      id: currentId,
+      text: cleanText,
+      color: resolveSemanticColor(cleanText, ansiColor)
+    });
+    currentId += 1;
+  }
+
+  let nextPending: TerminalLine | null = null;
+  if (!endsWithNewline && segments.length > 0) {
+    const tailSeg: string = segments[segments.length - 1];
+    const ansiColor: string = detectSgrColor(tailSeg);
+    const cleanTail: string = stripAnsiSequences(tailSeg);
+    if (cleanTail !== '') {
+      nextPending = {
+        id: prevPending !== null ? prevPending.id : currentId,
+        text: cleanTail,
+        color: resolveSemanticColor(cleanTail, ansiColor)
+      };
+      if (prevPending === null) {
+        currentId += 1;
+      }
+    }
+  }
+
+  return {
+    completedLines: completed,
+    pendingLine: nextPending,
+    nextId: currentId
+  };
 }

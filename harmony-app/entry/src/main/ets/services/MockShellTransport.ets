@@ -152,6 +152,10 @@ export class MockShellTransport implements ITerminalTransport {
     }
   }
 
+  async resize(_cols: number, _rows: number): Promise<void> {
+    // Sandbox terminal adapts directly via layout width
+  }
+
   isConnected(): boolean {
     return this.connected;
   }

@@ -1,11 +1,16 @@
 import { relationalStore } from '@kit.ArkData';
-import { HostItem, HostMode } from '../model/HostModel';
+import { AuthType, HostItem, HostMode } from '../model/HostModel';
 import { RdbHelper } from './RdbHelper';
 
 export class HostDao {
   private static readRow(rs: relationalStore.ResultSet): HostItem {
     const modeStr: string = rs.getString(rs.getColumnIndex('mode'));
     const mode: HostMode = modeStr === 'sandbox' ? 'sandbox' : 'ssh';
+    const authIdx: number = rs.getColumnIndex('auth_type');
+    const authStr: string = authIdx >= 0 ? rs.getString(authIdx) : 'password';
+    const authType: AuthType = authStr === 'key' ? 'key' : 'password';
+    const keyIdx: number = rs.getColumnIndex('private_key');
+    const privateKey: string = keyIdx >= 0 ? rs.getString(keyIdx) : '';
     return {
       id: rs.getLong(rs.getColumnIndex('id')),
       name: rs.getString(rs.getColumnIndex('name')),
@@ -13,7 +18,9 @@ export class HostDao {
       host: rs.getString(rs.getColumnIndex('host')),
       port: rs.getLong(rs.getColumnIndex('port')),
       username: rs.getString(rs.getColumnIndex('username')),
+      authType: authType,
       password: rs.getString(rs.getColumnIndex('password')),
+      privateKey: privateKey,
       groupName: rs.getString(rs.getColumnIndex('group_name')),
       remark: rs.getString(rs.getColumnIndex('remark')),
       isPinned: rs.getLong(rs.getColumnIndex('is_pinned')) === 1,
@@ -84,7 +91,9 @@ export class HostDao {
       'host': item.host,
       'port': item.port,
       'username': item.username,
+      'auth_type': item.authType,
       'password': item.password,
+      'private_key': item.privateKey,
       'group_name': item.groupName,
       'remark': item.remark,
       'is_pinned': item.isPinned ? 1 : 0,
@@ -101,7 +110,9 @@ export class HostDao {
       'host': item.host,
       'port': item.port,
       'username': item.username,
+      'auth_type': item.authType,
       'password': item.password,
+      'private_key': item.privateKey,
       'group_name': item.groupName,
       'remark': item.remark,
       'is_pinned': item.isPinned ? 1 : 0,

@@ -1,7 +1,8 @@
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { isWideScreen } from '../../common/BreakpointSystem';
-import { AppColors, CARD_SHADOW, Routes } from '../../common/Constants';
+import { AppColors, Routes } from '../../common/Constants';
+import { THEME_KEY, ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, openExternalUrl, showToast } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
 import { CommandBugDao } from '../../database/CommandBugDao';
@@ -15,6 +16,7 @@ import { ProfileEditDialog } from '../../components/EditConfirmDialog';
 @Component
 export struct ProfileTab {
   @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
+  @StorageProp('darkMode') isDark: boolean = false;
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
   @State profile: ProfileInfo = {
@@ -34,6 +36,10 @@ export struct ProfileTab {
   @State backupPreview: string = '';
 
   private profileDialog: CustomDialogController | null = null;
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
 
   aboutToAppear(): void {
     this.loadProfileData();
@@ -71,7 +77,12 @@ export struct ProfileTab {
   }
 
   private openUrl(url: string): void {
-    const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const rawCtx: Context | undefined = this.getUIContext().getHostContext();
+    if (rawCtx === undefined) {
+      copyToClipboard(url, '已复制链接到剪贴板');
+      return;
+    }
+    const ctx: common.UIAbilityContext = rawCtx as common.UIAbilityContext;
     openExternalUrl(ctx, url);
   }
 
@@ -96,13 +107,13 @@ export struct ProfileTab {
               Text(this.profile.name)
                 .fontSize(18)
                 .fontWeight(FontWeight.Bold)
-                .fontColor(AppColors.TEXT_PRIMARY)
+                .fontColor(this.palette().textPrimary)
               Text(this.profile.role)
                 .fontSize(12)
-                .fontColor(AppColors.TEXT_SECONDARY)
+                .fontColor(this.palette().textSecondary)
               Text(`GitHub: @${this.profile.githubUser}`)
                 .fontSize(12)
-                .fontColor(AppColors.PRIMARY)
+                .fontColor(this.palette().primary)
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
@@ -110,8 +121,8 @@ export struct ProfileTab {
             Button('编辑')
               .height(32)
               .fontSize(12)
-              .backgroundColor(AppColors.BG_PAGE)
-              .fontColor(AppColors.TEXT_PRIMARY)
+              .backgroundColor(this.palette().bgInput)
+              .fontColor(this.palette().textPrimary)
               .onClick(() => {
                 this.openProfileEditor();
               })
@@ -132,8 +143,8 @@ export struct ProfileTab {
               .layoutWeight(1)
               .height(36)
               .fontSize(12)
-              .backgroundColor(AppColors.PRIMARY_LIGHT)
-              .fontColor(AppColors.PRIMARY)
+              .backgroundColor(this.palette().primaryLight)
+              .fontColor(this.palette().primary)
               .onClick(() => {
                 this.openUrl(this.profile.repoUrl);
               })
@@ -142,16 +153,16 @@ export struct ProfileTab {
           Text(`仓库地址：${this.profile.repoUrl}（点击复制）`)
             .fontSize(11)
             .fontFamily('monospace')
-            .fontColor(AppColors.TEXT_MUTED)
+            .fontColor(this.palette().textMuted)
             .onClick(() => {
               copyToClipboard(this.profile.repoUrl, '开源仓库地址已复制');
             })
         }
         .width('100%')
         .padding(16)
-        .backgroundColor(AppColors.BG_CARD)
+        .backgroundColor(this.palette().bgCard)
         .borderRadius(14)
-        .shadow(CARD_SHADOW)
+        .shadow(getCardShadow(this.isDark))
         .alignItems(HorizontalAlign.Start)
 
         // RdbStore Live Stats
@@ -165,8 +176,15 @@ export struct ProfileTab {
 
         if (isWideScreen(this.currentBreakpoint)) {
           Row({ space: 14 }) {
-            this.PreferencesCard()
-            this.DatabaseCard()
+            Column() {
+              this.PreferencesCard()
+            }
+            .layoutWeight(1)
+
+            Column() {
+              this.DatabaseCard()
+            }
+            .layoutWeight(1)
           }
           .width('100%')
           .alignItems(VerticalAlign.Top)
@@ -182,25 +200,44 @@ export struct ProfileTab {
     .width('100%')
     .height('100%')
     .align(Alignment.Top)
-    .backgroundColor(AppColors.BG_PAGE)
+    .backgroundColor(this.palette().bgPage)
   }
 
   @Builder
   PreferencesCard() {
     Column({ space: 12 }) {
-      Text('运行模式与调试偏好（Preferences 持久化）')
+      Text('外观、运行模式与调试偏好（Preferences）')
         .fontSize(15)
         .fontWeight(FontWeight.Bold)
-        .fontColor(AppColors.TEXT_PRIMARY)
+        .fontColor(this.palette().textPrimary)
+
+      Row() {
+        Column({ space: 2 }) {
+          Text('深色主题（暗黑模式）')
+            .fontSize(14)
+            .fontColor(this.palette().textPrimary)
+          Text('全局切换深色极客界面并持久化偏好')
+            .fontSize(11)
+            .fontColor(this.palette().textMuted)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.isDark })
+          .onChange(async (isOn: boolean) => {
+            AppStorage.setOrCreate<boolean>(THEME_KEY, isOn);
+            await PrefsHelper.getInstance().setDarkMode(isOn);
+            showToast(isOn ? '已切换为深色主题' : '已切换为浅色主题');
+          })
+      }
 
       Row() {
         Column({ space: 2 }) {
           Text('真实联机模式（SSH 网关 + 云端 API）')
             .fontSize(14)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .fontColor(this.palette().textPrimary)
           Text('关闭时优先走本地仿真沙箱与离线演示引擎')
             .fontSize(11)
-            .fontColor(AppColors.TEXT_MUTED)
+            .fontColor(this.palette().textMuted)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -216,10 +253,10 @@ export struct ProfileTab {
         Column({ space: 2 }) {
           Text('模拟加载异常（验收测试专用开关）')
             .fontSize(14)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .fontColor(this.palette().textPrimary)
           Text('开启后列表页与 Agent 将模拟网络超时并展示重试按钮')
             .fontSize(11)
-            .fontColor(AppColors.TEXT_MUTED)
+            .fontColor(this.palette().textMuted)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -235,9 +272,9 @@ export struct ProfileTab {
         Row() {
           Text(`终端字体大小：${this.fontSize} fp`)
             .fontSize(14)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .fontColor(this.palette().textPrimary)
           Blank()
-          Text('11 ~ 18 fp').fontSize(11).fontColor(AppColors.TEXT_MUTED)
+          Text('11 ~ 18 fp').fontSize(11).fontColor(this.palette().textMuted)
         }
         .width('100%')
 
@@ -257,18 +294,17 @@ export struct ProfileTab {
       Button('配置大模型 API Key 与 SSH 网关')
         .width('100%')
         .height(38)
-        .backgroundColor(AppColors.PRIMARY_LIGHT)
-        .fontColor(AppColors.PRIMARY)
+        .backgroundColor(this.palette().primaryLight)
+        .fontColor(this.palette().primary)
         .onClick(() => {
           router.pushUrl({ url: Routes.MODEL_CONFIG });
         })
     }
-    .layoutWeight(isWideScreen(this.currentBreakpoint) ? 1 : 0)
-    .width(isWideScreen(this.currentBreakpoint) ? undefined : '100%')
+    .width('100%')
     .padding(14)
-    .backgroundColor(AppColors.BG_CARD)
+    .backgroundColor(this.palette().bgCard)
     .borderRadius(14)
-    .shadow(CARD_SHADOW)
+    .shadow(getCardShadow(this.isDark))
     .alignItems(HorizontalAlign.Start)
   }
 
@@ -278,25 +314,28 @@ export struct ProfileTab {
       Text('本地数据库管理（RdbStore）')
         .fontSize(15)
         .fontWeight(FontWeight.Bold)
-        .fontColor(AppColors.TEXT_PRIMARY)
+        .fontColor(this.palette().textPrimary)
+      Text('支持导出完整主机与知识库 JSON（密码/私钥自动脱敏）')
+        .fontSize(11)
+        .fontColor(this.palette().textMuted)
 
       Row({ space: 10 }) {
-        Button('生成数据统计快照')
+        Button('导出脱敏 JSON 备份')
           .layoutWeight(1)
           .height(38)
           .fontSize(12)
-          .backgroundColor(AppColors.BG_PAGE)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textPrimary)
           .onClick(async () => {
             this.backupPreview = await RdbHelper.getInstance().exportAllToJson();
-            copyToClipboard(this.backupPreview, '统计快照 JSON 已复制');
+            copyToClipboard(this.backupPreview, '脱敏备份 JSON 已复制');
           })
 
         Button('恢复默认预置数据')
           .layoutWeight(1)
           .height(38)
           .fontSize(12)
-          .backgroundColor(AppColors.DANGER_BG)
+          .backgroundColor(this.palette().dangerBg)
           .fontColor(AppColors.DANGER)
           .onClick(async () => {
             await RdbHelper.getInstance().resetToSeedData();
@@ -306,22 +345,25 @@ export struct ProfileTab {
       }
 
       if (this.backupPreview !== '') {
-        Text(this.backupPreview)
-          .width('100%')
-          .padding(10)
-          .fontSize(11)
-          .fontFamily('monospace')
-          .fontColor(AppColors.TEXT_TERMINAL_GREEN)
-          .backgroundColor(AppColors.BG_TERMINAL)
-          .borderRadius(8)
+        Scroll() {
+          Text(this.backupPreview)
+            .width('100%')
+            .fontSize(11)
+            .fontFamily('monospace')
+            .fontColor(AppColors.TEXT_TERMINAL_GREEN)
+        }
+        .constraintSize({ maxHeight: 190 })
+        .width('100%')
+        .padding(10)
+        .backgroundColor(AppColors.BG_TERMINAL)
+        .borderRadius(8)
       }
     }
-    .layoutWeight(isWideScreen(this.currentBreakpoint) ? 1 : 0)
-    .width(isWideScreen(this.currentBreakpoint) ? undefined : '100%')
+    .width('100%')
     .padding(14)
-    .backgroundColor(AppColors.BG_CARD)
+    .backgroundColor(this.palette().bgCard)
     .borderRadius(14)
-    .shadow(CARD_SHADOW)
+    .shadow(getCardShadow(this.isDark))
     .alignItems(HorizontalAlign.Start)
   }
 
@@ -331,15 +373,16 @@ export struct ProfileTab {
       Text(valueText)
         .fontSize(18)
         .fontWeight(FontWeight.Bold)
-        .fontColor(AppColors.PRIMARY)
+        .fontColor(this.palette().primary)
       Text(label)
         .fontSize(11)
-        .fontColor(AppColors.TEXT_SECONDARY)
+        .fontColor(this.palette().textSecondary)
     }
     .layoutWeight(1)
     .padding({ top: 12, bottom: 12 })
-    .backgroundColor(AppColors.BG_CARD)
+    .backgroundColor(this.palette().bgCard)
     .borderRadius(12)
+    .shadow(getCardShadow(this.isDark))
     .alignItems(HorizontalAlign.Center)
   }
 }

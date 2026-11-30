@@ -12,6 +12,7 @@ export interface ITerminalTransport {
   disconnect(): Promise<void>;
   sendCommand(cmd: string): Promise<void>;
   sendRaw(data: string): Promise<void>;
+  resize(cols: number, rows: number): Promise<void>;
   autocomplete(prefix: string): Promise<string>;
   isConnected(): boolean;
   getCwd(): string;

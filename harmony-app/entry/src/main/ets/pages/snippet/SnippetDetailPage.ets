@@ -1,5 +1,6 @@
 import { router } from '@kit.ArkUI';
 import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
+import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, formatTimestamp, showToast } from '../../common/Utils';
 import { CommandBugDao } from '../../database/CommandBugDao';
 import { BugStatus, CommandBugItem, EntryKind, createDefaultCommandBug } from '../../model/CommandBugModel';
@@ -13,6 +14,7 @@ interface SnippetDetailParams {
 @Entry
 @Component
 struct SnippetDetailPage {
+  @StorageProp('darkMode') isDark: boolean = false;
   @State isCreateMode: boolean = true;
   @State item: CommandBugItem = createDefaultCommandBug('macro');
   @State kindInput: EntryKind = 'macro';
@@ -23,6 +25,10 @@ struct SnippetDetailPage {
   @State isSaving: boolean = false;
 
   private quickDialog: CustomDialogController | null = null;
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
 
   async aboutToAppear(): Promise<void> {
     const rawParams: Object | undefined = router.getParams();
@@ -118,8 +124,8 @@ struct SnippetDetailPage {
         Button('返回')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.BG_PAGE)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             router.back();
           })
@@ -129,14 +135,14 @@ struct SnippetDetailPage {
           : '条目详情与编辑')
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .fontColor(this.palette().textPrimary)
           .layoutWeight(1)
 
         if (!this.isCreateMode) {
           Button('删除')
             .height(34)
             .fontSize(12)
-            .backgroundColor(AppColors.DANGER_BG)
+            .backgroundColor(this.palette().dangerBg)
             .fontColor(AppColors.DANGER)
             .onClick(async () => {
               await CommandBugDao.deleteById(this.item.id);
@@ -147,7 +153,7 @@ struct SnippetDetailPage {
       }
       .width('100%')
       .padding({ left: 14, right: 14, top: 12, bottom: 10 })
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
 
       Scroll() {
         Column({ space: 14 }) {
@@ -159,8 +165,8 @@ struct SnippetDetailPage {
                   .layoutWeight(1)
                   .height(34)
                   .fontSize(12)
-                  .backgroundColor(this.kindInput === 'macro' ? AppColors.PRIMARY : AppColors.BG_PAGE)
-                  .fontColor(this.kindInput === 'macro' ? Color.White : AppColors.TEXT_SECONDARY)
+                  .backgroundColor(this.kindInput === 'macro' ? this.palette().primary : this.palette().bgInput)
+                  .fontColor(this.kindInput === 'macro' ? Color.White : this.palette().textSecondary)
                   .onClick(() => {
                     this.kindInput = 'macro';
                   })
@@ -168,8 +174,8 @@ struct SnippetDetailPage {
                   .layoutWeight(1)
                   .height(34)
                   .fontSize(12)
-                  .backgroundColor(this.kindInput === 'bug' ? AppColors.PRIMARY : AppColors.BG_PAGE)
-                  .fontColor(this.kindInput === 'bug' ? Color.White : AppColors.TEXT_SECONDARY)
+                  .backgroundColor(this.kindInput === 'bug' ? this.palette().primary : this.palette().bgInput)
+                  .fontColor(this.kindInput === 'bug' ? Color.White : this.palette().textSecondary)
                   .onClick(() => {
                     this.kindInput = 'bug';
                   })
@@ -177,6 +183,8 @@ struct SnippetDetailPage {
 
               TextInput({ placeholder: '标题（必填，例如：排查 8080 端口占用）', text: this.titleInput })
                 .height(42)
+                .fontColor(this.palette().textPrimary)
+                .backgroundColor(this.palette().bgInput)
                 .onChange((val: string) => {
                   this.titleInput = val;
                 })
@@ -187,8 +195,8 @@ struct SnippetDetailPage {
                     .fontSize(12)
                     .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                     .borderRadius(12)
-                    .backgroundColor(this.categoryInput === cat ? AppColors.PRIMARY : AppColors.BG_PAGE)
-                    .fontColor(this.categoryInput === cat ? Color.White : AppColors.TEXT_SECONDARY)
+                    .backgroundColor(this.categoryInput === cat ? this.palette().primary : this.palette().bgInput)
+                    .fontColor(this.categoryInput === cat ? Color.White : this.palette().textSecondary)
                     .onClick(() => {
                       this.categoryInput = cat;
                     })
@@ -199,6 +207,8 @@ struct SnippetDetailPage {
                 .height(110)
                 .fontFamily('monospace')
                 .fontSize(13)
+                .fontColor(this.palette().textPrimary)
+                .backgroundColor(this.palette().bgInput)
                 .onChange((val: string) => {
                   this.commandInput = val;
                 })
@@ -206,6 +216,8 @@ struct SnippetDetailPage {
               TextArea({ placeholder: '现象、根因分析与注意事项（选填）', text: this.noteInput })
                 .height(100)
                 .fontSize(13)
+                .fontColor(this.palette().textPrimary)
+                .backgroundColor(this.palette().bgInput)
                 .onChange((val: string) => {
                   this.noteInput = val;
                 })
@@ -214,7 +226,7 @@ struct SnippetDetailPage {
                 .width('100%')
                 .height(42)
                 .fontSize(14)
-                .backgroundColor(AppColors.PRIMARY)
+                .backgroundColor(this.palette().primary)
                 .fontColor(Color.White)
                 .enabled(!this.isSaving && this.titleInput.trim() !== '' && this.commandInput.trim() !== '')
                 .onClick(() => {
@@ -223,8 +235,9 @@ struct SnippetDetailPage {
             }
             .width('100%')
             .padding(16)
-            .backgroundColor(AppColors.BG_CARD)
+            .backgroundColor(this.palette().bgCard)
             .borderRadius(14)
+            .shadow(getCardShadow(this.isDark))
             .alignItems(HorizontalAlign.Start)
           } else {
             // Detail View
@@ -234,14 +247,14 @@ struct SnippetDetailPage {
                   .fontSize(12)
                   .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                   .borderRadius(8)
-                  .backgroundColor(AppColors.PRIMARY_LIGHT)
-                  .fontColor(AppColors.PRIMARY)
+                  .backgroundColor(this.palette().primaryLight)
+                  .fontColor(this.palette().primary)
                 if (this.item.kind === 'bug') {
                   Text(this.item.status === 'resolved' ? '已解决' : '排查中')
                     .fontSize(12)
                     .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                     .borderRadius(8)
-                    .backgroundColor(this.item.status === 'resolved' ? AppColors.SUCCESS_BG : AppColors.WARNING_BG)
+                    .backgroundColor(this.item.status === 'resolved' ? this.palette().successBg : this.palette().warningBg)
                     .fontColor(this.item.status === 'resolved' ? AppColors.SUCCESS : AppColors.WARNING)
                     .onClick(async () => {
                       const nextStatus: BugStatus = this.item.status === 'resolved' ? 'open' : 'resolved';
@@ -258,11 +271,11 @@ struct SnippetDetailPage {
               Text(this.item.title)
                 .fontSize(18)
                 .fontWeight(FontWeight.Bold)
-                .fontColor(AppColors.TEXT_PRIMARY)
+                .fontColor(this.palette().textPrimary)
 
               Text(`最近更新：${formatTimestamp(this.item.updatedAt)}`)
                 .fontSize(11)
-                .fontColor(AppColors.TEXT_MUTED)
+                .fontColor(this.palette().textMuted)
 
               Text(this.item.commandText)
                 .width('100%')
@@ -277,15 +290,15 @@ struct SnippetDetailPage {
                 Text('复盘说明与根因备注')
                   .fontSize(13)
                   .fontWeight(FontWeight.Bold)
-                  .fontColor(AppColors.TEXT_PRIMARY)
+                  .fontColor(this.palette().textPrimary)
                 Text(this.item.note !== '' ? this.item.note : '暂无备注，可点击下方弹窗补充')
                   .fontSize(13)
                   .lineHeight(20)
-                  .fontColor(AppColors.TEXT_SECONDARY)
+                  .fontColor(this.palette().textSecondary)
               }
               .width('100%')
               .padding(12)
-              .backgroundColor(AppColors.BG_PAGE)
+              .backgroundColor(this.palette().bgInput)
               .borderRadius(10)
               .alignItems(HorizontalAlign.Start)
 
@@ -294,8 +307,8 @@ struct SnippetDetailPage {
                   .layoutWeight(1)
                   .height(38)
                   .fontSize(13)
-                  .backgroundColor(AppColors.BG_PAGE)
-                  .fontColor(AppColors.TEXT_PRIMARY)
+                  .backgroundColor(this.palette().bgInput)
+                  .fontColor(this.palette().textPrimary)
                   .onClick(() => {
                     copyToClipboard(this.item.commandText, '已复制命令');
                   })
@@ -304,8 +317,8 @@ struct SnippetDetailPage {
                   .layoutWeight(1)
                   .height(38)
                   .fontSize(13)
-                  .backgroundColor(AppColors.PRIMARY_LIGHT)
-                  .fontColor(AppColors.PRIMARY)
+                  .backgroundColor(this.palette().primaryLight)
+                  .fontColor(this.palette().primary)
                   .onClick(() => {
                     this.openQuickEditDialog();
                   })
@@ -315,7 +328,7 @@ struct SnippetDetailPage {
                 .width('100%')
                 .height(40)
                 .fontSize(14)
-                .backgroundColor(AppColors.PRIMARY)
+                .backgroundColor(this.palette().primary)
                 .fontColor(Color.White)
                 .onClick(() => {
                   const routeParams: TerminalRouteParams = { initialCommand: this.item.commandText };
@@ -327,8 +340,9 @@ struct SnippetDetailPage {
             }
             .width('100%')
             .padding(16)
-            .backgroundColor(AppColors.BG_CARD)
+            .backgroundColor(this.palette().bgCard)
             .borderRadius(14)
+            .shadow(getCardShadow(this.isDark))
             .alignItems(HorizontalAlign.Start)
           }
         }
@@ -341,6 +355,6 @@ struct SnippetDetailPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(AppColors.BG_PAGE)
+    .backgroundColor(this.palette().bgPage)
   }
 }

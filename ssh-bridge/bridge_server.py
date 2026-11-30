@@ -1,6 +1,7 @@
 """Lightweight WebSocket-SSH and SFTP HTTP bridge for OpsPocket."""
 
 import asyncio
+import io
 import json
 import os
 import posixpath
@@ -24,26 +25,55 @@ def check_token(request: web.Request) -> bool:
     return token == BRIDGE_TOKEN
 
 
+def _load_private_key(pem_text: str, passphrase: str) -> paramiko.PKey:
+    """Try loading Ed25519, RSA, or ECDSA private key from PEM/OpenSSH string."""
+    pwd = passphrase if passphrase else None
+    loaders = (paramiko.Ed25519Key, paramiko.RSAKey, paramiko.ECDSAKey)
+    last_err: Exception | None = None
+    for cls in loaders:
+        try:
+            return cls.from_private_key(io.StringIO(pem_text), password=pwd)
+        except Exception as exc:
+            last_err = exc
+    raise ValueError(f"Unsupported or invalid private key: {last_err}")
+
+
 def open_ssh_client(payload: Dict[str, Any]) -> paramiko.SSHClient:
     """Create and connect a Paramiko SSHClient from JSON connection payload."""
     host = str(payload.get("host", "")).strip()
     port = int(payload.get("port", 22))
     username = str(payload.get("username", "root")).strip()
     password = str(payload.get("password", ""))
+    auth_type = str(payload.get("authType", "password")).strip().lower()
+    private_key_pem = str(payload.get("privateKey", "")).strip()
     if not host or not username:
         raise ValueError("host and username are required")
 
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    client.connect(
-        hostname=host,
-        port=port,
-        username=username,
-        password=password,
-        timeout=10,
-        allow_agent=False,
-        look_for_keys=False,
-    )
+    if auth_type == "key":
+        if not private_key_pem:
+            raise ValueError("privateKey is required for key authentication")
+        pkey = _load_private_key(private_key_pem, password)
+        client.connect(
+            hostname=host,
+            port=port,
+            username=username,
+            pkey=pkey,
+            timeout=10,
+            allow_agent=False,
+            look_for_keys=False,
+        )
+    else:
+        client.connect(
+            hostname=host,
+            port=port,
+            username=username,
+            password=password,
+            timeout=10,
+            allow_agent=False,
+            look_for_keys=False,
+        )
     return client
 
 

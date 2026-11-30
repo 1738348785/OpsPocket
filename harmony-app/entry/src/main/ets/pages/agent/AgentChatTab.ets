@@ -1,6 +1,7 @@
 import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
-import { AppColors, CARD_SHADOW, Routes, TerminalRouteParams } from '../../common/Constants';
+import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
+import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, formatShortTime, isDangerousCommand, showToast } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
@@ -16,6 +17,7 @@ interface ContentBlock {
 @Component
 export struct AgentChatTab {
   @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
+  @StorageProp('darkMode') isDark: boolean = false;
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
   @State currentSessionId: string = 'default';
@@ -44,6 +46,10 @@ export struct AgentChatTab {
 
   onTickChanged(): void {
     this.loadState();
+  }
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
   }
 
   async loadState(): Promise<void> {
@@ -78,6 +84,18 @@ export struct AgentChatTab {
     });
     await this.loadState();
     showToast(`已切换到 ${newId}`);
+  }
+
+  private async deleteSession(sid: string): Promise<void> {
+    if (sid === 'default') {
+      return;
+    }
+    await ChatDao.clearSession(sid);
+    if (this.currentSessionId === sid) {
+      this.currentSessionId = 'default';
+    }
+    await this.loadState();
+    showToast(`已删除 ${sid}`);
   }
 
   private parseToolCalls(raw: string): ToolCallRecord[] {
@@ -230,10 +248,10 @@ export struct AgentChatTab {
           Text('AI 运维 Agent')
             .fontSize(20)
             .fontWeight(FontWeight.Bold)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .fontColor(this.palette().textPrimary)
           Text(`${this.activeModelName} · ${this.runModeLabel}`)
             .fontSize(12)
-            .fontColor(AppColors.PRIMARY)
+            .fontColor(this.palette().primary)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -241,8 +259,8 @@ export struct AgentChatTab {
         Button('模型/网关')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.PRIMARY_LIGHT)
-          .fontColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primaryLight)
+          .fontColor(this.palette().primary)
           .onClick(() => {
             router.pushUrl({ url: Routes.MODEL_CONFIG });
           })
@@ -250,8 +268,8 @@ export struct AgentChatTab {
         Button('清空')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.BG_PAGE)
-          .fontColor(AppColors.TEXT_SECONDARY)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textSecondary)
           .onClick(async () => {
             await ChatDao.clearSession(this.currentSessionId);
             await ChatDao.insert({
@@ -269,7 +287,7 @@ export struct AgentChatTab {
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 14, bottom: 10 })
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
 
       if (isWideScreen(this.currentBreakpoint)) {
         // Tablet Master-Detail Layout
@@ -279,7 +297,7 @@ export struct AgentChatTab {
               .width('100%')
               .height(36)
               .fontSize(12)
-              .backgroundColor(AppColors.PRIMARY)
+              .backgroundColor(this.palette().primary)
               .fontColor(Color.White)
               .onClick(() => {
                 this.createNewSession();
@@ -288,22 +306,35 @@ export struct AgentChatTab {
             List({ space: 6 }) {
               ForEach(this.sessions, (sess: ChatSessionSummary) => {
                 ListItem() {
-                  Column({ space: 2 }) {
-                    Text(sess.title)
-                      .fontSize(13)
-                      .fontWeight(this.currentSessionId === sess.sessionId ? FontWeight.Bold : FontWeight.Medium)
-                      .fontColor(this.currentSessionId === sess.sessionId ? AppColors.PRIMARY : AppColors.TEXT_PRIMARY)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text(`${sess.messageCount} 条消息`)
-                      .fontSize(11)
-                      .fontColor(AppColors.TEXT_MUTED)
+                  Row({ space: 6 }) {
+                    Column({ space: 2 }) {
+                      Text(sess.title)
+                        .fontSize(13)
+                        .fontWeight(this.currentSessionId === sess.sessionId ? FontWeight.Bold : FontWeight.Medium)
+                        .fontColor(this.currentSessionId === sess.sessionId ? this.palette().primary : this.palette().textPrimary)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(`${sess.messageCount} 条消息`)
+                        .fontSize(11)
+                        .fontColor(this.palette().textMuted)
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+
+                    if (sess.sessionId !== 'default') {
+                      Text('×')
+                        .fontSize(14)
+                        .fontColor(AppColors.DANGER)
+                        .padding({ left: 6, right: 4 })
+                        .onClick(() => {
+                          this.deleteSession(sess.sessionId);
+                        })
+                    }
                   }
                   .width('100%')
                   .padding(10)
                   .borderRadius(10)
-                  .backgroundColor(this.currentSessionId === sess.sessionId ? AppColors.PRIMARY_LIGHT : AppColors.BG_PAGE)
-                  .alignItems(HorizontalAlign.Start)
+                  .backgroundColor(this.currentSessionId === sess.sessionId ? this.palette().primaryLight : this.palette().bgInput)
                   .onClick(() => {
                     this.currentSessionId = sess.sessionId;
                     this.loadState();
@@ -314,11 +345,11 @@ export struct AgentChatTab {
             .width('100%')
             .layoutWeight(1)
           }
-          .width(210)
+          .width(220)
           .height('100%')
           .padding(12)
-          .backgroundColor(AppColors.BG_CARD)
-          .border({ width: { right: 0.5 }, color: AppColors.BORDER })
+          .backgroundColor(this.palette().bgCard)
+          .border({ width: { right: 0.5 }, color: this.palette().border })
 
           Column() {
             this.ChatWorkspacePane()
@@ -337,23 +368,33 @@ export struct AgentChatTab {
               .fontWeight(FontWeight.Bold)
               .padding({ left: 10, right: 10, top: 5, bottom: 5 })
               .borderRadius(14)
-              .backgroundColor(AppColors.PRIMARY_LIGHT)
-              .fontColor(AppColors.PRIMARY)
+              .backgroundColor(this.palette().primaryLight)
+              .fontColor(this.palette().primary)
               .onClick(() => {
                 this.createNewSession();
               })
 
             ForEach(this.sessions, (sess: ChatSessionSummary) => {
-              Text(`${sess.title} (${sess.messageCount})`)
-                .fontSize(12)
-                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                .borderRadius(14)
-                .backgroundColor(this.currentSessionId === sess.sessionId ? AppColors.PRIMARY : AppColors.BG_CARD)
-                .fontColor(this.currentSessionId === sess.sessionId ? Color.White : AppColors.TEXT_SECONDARY)
-                .onClick(() => {
-                  this.currentSessionId = sess.sessionId;
-                  this.loadState();
-                })
+              Row({ space: 4 }) {
+                Text(`${sess.title} (${sess.messageCount})`)
+                  .fontSize(12)
+                  .fontColor(this.currentSessionId === sess.sessionId ? Color.White : this.palette().textSecondary)
+                if (sess.sessionId !== 'default') {
+                  Text('×')
+                    .fontSize(13)
+                    .fontColor(this.currentSessionId === sess.sessionId ? Color.White : AppColors.DANGER)
+                    .onClick(() => {
+                      this.deleteSession(sess.sessionId);
+                    })
+                }
+              }
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(14)
+              .backgroundColor(this.currentSessionId === sess.sessionId ? this.palette().primary : this.palette().bgCard)
+              .onClick(() => {
+                this.currentSessionId = sess.sessionId;
+                this.loadState();
+              })
             }, (sess: ChatSessionSummary) => `${sess.sessionId}_${sess.messageCount}`)
           }
           .padding({ left: 14, right: 14, top: 8, bottom: 4 })
@@ -367,7 +408,7 @@ export struct AgentChatTab {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(AppColors.BG_PAGE)
+    .backgroundColor(this.palette().bgPage)
   }
 
   @Builder
@@ -380,8 +421,8 @@ export struct AgentChatTab {
               .fontSize(11)
               .padding({ left: 10, right: 10, top: 5, bottom: 5 })
               .borderRadius(12)
-              .backgroundColor(AppColors.BG_CARD)
-              .fontColor(AppColors.TEXT_SECONDARY)
+              .backgroundColor(this.palette().bgCard)
+              .fontColor(this.palette().textSecondary)
               .onClick(() => {
                 this.sendPrompt(qp);
               })
@@ -401,11 +442,11 @@ export struct AgentChatTab {
                 Text(msg.role === 'user' ? '我' : 'OpsPocket Agent')
                   .fontSize(11)
                   .fontWeight(FontWeight.Bold)
-                  .fontColor(msg.role === 'user' ? AppColors.PRIMARY : AppColors.CYAN)
+                  .fontColor(msg.role === 'user' ? this.palette().primary : AppColors.CYAN)
                 Blank()
                 Text(formatShortTime(msg.createdAt))
                   .fontSize(10)
-                  .fontColor(AppColors.TEXT_MUTED)
+                  .fontColor(this.palette().textMuted)
               }
               .width('100%')
 
@@ -417,29 +458,29 @@ export struct AgentChatTab {
                       .fontWeight(FontWeight.Bold)
                       .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                       .borderRadius(4)
-                      .backgroundColor(tc.success ? AppColors.SUCCESS_BG : AppColors.DANGER_BG)
+                      .backgroundColor(tc.success ? this.palette().successBg : this.palette().dangerBg)
                       .fontColor(tc.success ? AppColors.SUCCESS : AppColors.DANGER)
                     Text(`${tc.toolName}(${tc.argsSummary})`)
                       .fontSize(11)
                       .fontFamily('monospace')
-                      .fontColor(AppColors.TEXT_PRIMARY)
+                      .fontColor(this.palette().textPrimary)
                       .layoutWeight(1)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     Text(this.isToolExpanded(`${msg.id}_tc_${idx}`) ? '收起 ▲' : '详情 ▼')
                       .fontSize(10)
-                      .fontColor(AppColors.PRIMARY)
+                      .fontColor(this.palette().primary)
                   }
                   if (this.isToolExpanded(`${msg.id}_tc_${idx}`)) {
                     Text(tc.resultSummary)
                       .fontSize(11)
                       .fontFamily('monospace')
-                      .fontColor(AppColors.TEXT_SECONDARY)
+                      .fontColor(this.palette().textSecondary)
                   }
                 }
                 .width('100%')
                 .padding(8)
-                .backgroundColor(AppColors.BG_PAGE)
+                .backgroundColor(this.palette().bgInput)
                 .borderRadius(8)
                 .alignItems(HorizontalAlign.Start)
                 .onClick(() => {
@@ -472,7 +513,7 @@ export struct AgentChatTab {
                     .width('100%')
                     .fontSize(14)
                     .lineHeight(20)
-                    .fontColor(AppColors.TEXT_PRIMARY)
+                    .fontColor(this.palette().textPrimary)
                 }
               }, (blk: ContentBlock, bIdx: number) => `${msg.id}_blk_${bIdx}`)
 
@@ -491,16 +532,16 @@ export struct AgentChatTab {
                     Button('复制命令')
                       .height(30)
                       .fontSize(11)
-                      .backgroundColor(AppColors.BG_PAGE)
-                      .fontColor(AppColors.TEXT_PRIMARY)
+                      .backgroundColor(this.palette().bgInput)
+                      .fontColor(this.palette().textPrimary)
                       .onClick(() => {
                         copyToClipboard(msg.suggestedCommand, '命令已复制');
                       })
                     Button('带入终端执行')
                       .height(30)
                       .fontSize(11)
-                      .backgroundColor(AppColors.PRIMARY_LIGHT)
-                      .fontColor(AppColors.PRIMARY)
+                      .backgroundColor(this.palette().primaryLight)
+                      .fontColor(this.palette().primary)
                       .onClick(() => {
                         this.launchCommandToTerminal(msg.suggestedCommand);
                       })
@@ -512,9 +553,9 @@ export struct AgentChatTab {
             }
             .width('100%')
             .padding(12)
-            .backgroundColor(msg.role === 'user' ? '#EEF4FF' : AppColors.BG_CARD)
+            .backgroundColor(msg.role === 'user' ? this.palette().userBubbleBg : this.palette().bgCard)
             .borderRadius(12)
-            .shadow(CARD_SHADOW)
+            .shadow(getCardShadow(this.isDark))
             .alignItems(HorizontalAlign.Start)
           }
         }, (msg: ChatMessageItem) => `${msg.id}_${msg.createdAt}`)
@@ -539,14 +580,15 @@ export struct AgentChatTab {
         }
         .width('100%')
         .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-        .backgroundColor(AppColors.DANGER_BG)
+        .backgroundColor(this.palette().dangerBg)
       }
 
       Row({ space: 8 }) {
         TextInput({ placeholder: '问 Agent：查主机、分析报错、生成命令...', text: this.inputText })
           .layoutWeight(1)
           .height(40)
-          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(this.palette().textPrimary)
+          .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.inputText = val;
           })
@@ -555,14 +597,14 @@ export struct AgentChatTab {
           })
 
         if (this.isSending) {
-          LoadingProgress().width(28).height(28).color(AppColors.PRIMARY)
+          LoadingProgress().width(28).height(28).color(this.palette().primary)
         }
 
         Button(this.isSending ? '思考中' : '发送')
           .height(40)
           .fontSize(13)
           .enabled(!this.isSending && this.inputText.trim() !== '')
-          .backgroundColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {
             this.sendPrompt();
@@ -570,7 +612,7 @@ export struct AgentChatTab {
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 8, bottom: 10 })
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
     }
     .width('100%')
     .layoutWeight(1)

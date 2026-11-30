@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS host_item (
   port INTEGER NOT NULL,
   username TEXT NOT NULL,
   password TEXT NOT NULL,
+  auth_type TEXT NOT NULL DEFAULT 'password',
+  private_key TEXT NOT NULL DEFAULT '',
   group_name TEXT NOT NULL,
   remark TEXT NOT NULL,
   is_pinned INTEGER NOT NULL,
@@ -54,6 +56,28 @@ CREATE TABLE IF NOT EXISTS tool_history (
   created_at INTEGER NOT NULL
 )`;
 
+interface ExportHostEntry {
+  name: string;
+  mode: string;
+  host: string;
+  port: number;
+  username: string;
+  authType: string;
+  password: string;
+  privateKey: string;
+  groupName: string;
+  remark: string;
+}
+
+interface ExportSnippetEntry {
+  kind: string;
+  title: string;
+  category: string;
+  commandText: string;
+  note: string;
+  status: string;
+}
+
 interface ExportTablesCount {
   host_item: number;
   snippet_bug_item: number;
@@ -65,6 +89,8 @@ interface ExportSummary {
   app: string;
   exportedAt: string;
   tables: ExportTablesCount;
+  hosts: ExportHostEntry[];
+  snippetsAndBugs: ExportSnippetEntry[];
 }
 
 export class RdbHelper {
@@ -86,10 +112,27 @@ export class RdbHelper {
     }
     this.store = await relationalStore.getRdbStore(context, STORE_CONFIG);
     await this.store.executeSql(SQL_CREATE_HOST);
+    await this.ensureHostColumns();
     await this.store.executeSql(SQL_CREATE_SNIPPET);
     await this.store.executeSql(SQL_CREATE_CHAT);
     await this.store.executeSql(SQL_CREATE_TOOL_HISTORY);
     await this.seedIfEmpty();
+  }
+
+  private async ensureHostColumns(): Promise<void> {
+    if (this.store === null) {
+      return;
+    }
+    try {
+      await this.store.executeSql("ALTER TABLE host_item ADD COLUMN auth_type TEXT NOT NULL DEFAULT 'password'");
+    } catch (_e) {
+      // Column already exists
+    }
+    try {
+      await this.store.executeSql("ALTER TABLE host_item ADD COLUMN private_key TEXT NOT NULL DEFAULT ''");
+    } catch (_e) {
+      // Column already exists
+    }
   }
 
   getStore(): relationalStore.RdbStore {
@@ -127,6 +170,46 @@ export class RdbHelper {
     const snippetsCount: number = await this.countTable(store, 'snippet_bug_item');
     const chatsCount: number = await this.countTable(store, 'chat_message');
     const toolsCount: number = await this.countTable(store, 'tool_history');
+    const hostsList: ExportHostEntry[] = [];
+    const rsHosts: relationalStore.ResultSet = await store.querySql('SELECT * FROM host_item ORDER BY id ASC');
+    try {
+      while (rsHosts.goToNextRow()) {
+        const rawPwd: string = rsHosts.getString(rsHosts.getColumnIndex('password'));
+        const rawKey: string = rsHosts.getString(rsHosts.getColumnIndex('private_key'));
+        hostsList.push({
+          name: rsHosts.getString(rsHosts.getColumnIndex('name')),
+          mode: rsHosts.getString(rsHosts.getColumnIndex('mode')),
+          host: rsHosts.getString(rsHosts.getColumnIndex('host')),
+          port: rsHosts.getLong(rsHosts.getColumnIndex('port')),
+          username: rsHosts.getString(rsHosts.getColumnIndex('username')),
+          authType: rsHosts.getString(rsHosts.getColumnIndex('auth_type')),
+          password: rawPwd !== '' ? '***MASKED***' : '',
+          privateKey: rawKey !== '' ? '***PRIVATE_KEY_MASKED***' : '',
+          groupName: rsHosts.getString(rsHosts.getColumnIndex('group_name')),
+          remark: rsHosts.getString(rsHosts.getColumnIndex('remark'))
+        });
+      }
+    } finally {
+      rsHosts.close();
+    }
+
+    const snippetsList: ExportSnippetEntry[] = [];
+    const rsSnip: relationalStore.ResultSet = await store.querySql('SELECT * FROM snippet_bug_item ORDER BY id ASC');
+    try {
+      while (rsSnip.goToNextRow()) {
+        snippetsList.push({
+          kind: rsSnip.getString(rsSnip.getColumnIndex('kind')),
+          title: rsSnip.getString(rsSnip.getColumnIndex('title')),
+          category: rsSnip.getString(rsSnip.getColumnIndex('category')),
+          commandText: rsSnip.getString(rsSnip.getColumnIndex('command_text')),
+          note: rsSnip.getString(rsSnip.getColumnIndex('note')),
+          status: rsSnip.getString(rsSnip.getColumnIndex('status'))
+        });
+      }
+    } finally {
+      rsSnip.close();
+    }
+
     const tables: ExportTablesCount = {
       host_item: hostsCount,
       snippet_bug_item: snippetsCount,
@@ -136,7 +219,9 @@ export class RdbHelper {
     const payload: ExportSummary = {
       app: 'OpsPocket',
       exportedAt: new Date().toISOString(),
-      tables: tables
+      tables: tables,
+      hosts: hostsList,
+      snippetsAndBugs: snippetsList
     };
     const summary: string = JSON.stringify(payload, null, 2);
     return summary;

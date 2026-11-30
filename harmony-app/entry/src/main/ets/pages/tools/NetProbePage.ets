@@ -2,6 +2,7 @@ import { router } from '@kit.ArkUI';
 import { http, socket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { AppColors } from '../../common/Constants';
+import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { showToast } from '../../common/Utils';
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
 import { PortProbeResult } from '../../model/ToolHistoryModel';
@@ -11,17 +12,31 @@ interface ProbeParams {
   port?: number;
 }
 
+interface BatchPortItem {
+  port: number;
+  service: string;
+  ok: boolean;
+  latencyMs: number;
+}
+
 @Entry
 @Component
 struct NetProbePage {
+  @StorageProp('darkMode') isDark: boolean = false;
   @State probeMode: string = 'tcp';
   @State targetHost: string = '10.0.2.2';
   @State targetPort: string = '8765';
   @State targetUrl: string = 'https://www.baidu.com';
   @State isProbing: boolean = false;
+  @State isBatchScanning: boolean = false;
   @State lastResult: PortProbeResult | null = null;
+  @State batchResults: BatchPortItem[] = [];
 
   private readonly commonPorts: number[] = [22, 80, 443, 3306, 6379, 8080, 8765];
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
 
   aboutToAppear(): void {
     const rawParams: Object | undefined = router.getParams();
@@ -36,14 +51,28 @@ struct NetProbePage {
     }
   }
 
-  private async runTcpProbe(): Promise<void> {
-    const hostStr: string = this.targetHost.trim();
-    const portNum: number = parseInt(this.targetPort.trim(), 10);
-    if (hostStr === '' || isNaN(portNum) || portNum <= 0 || portNum > 65535) {
-      showToast('请输入有效的 IP/域名和端口 (1-65535)');
-      return;
+  private getPortServiceLabel(port: number): string {
+    switch (port) {
+      case 22:
+        return 'SSH';
+      case 80:
+        return 'HTTP';
+      case 443:
+        return 'HTTPS';
+      case 3306:
+        return 'MySQL';
+      case 6379:
+        return 'Redis';
+      case 8080:
+        return 'API';
+      case 8765:
+        return 'Bridge';
+      default:
+        return 'TCP';
     }
-    this.isProbing = true;
+  }
+
+  private async probeSinglePort(hostStr: string, portNum: number, timeoutMs: number): Promise<PortProbeResult> {
     const startMs: number = Date.now();
     const tcp: socket.TCPSocket = socket.constructTCPSocketInstance();
     try {
@@ -53,48 +82,96 @@ struct NetProbePage {
           port: portNum,
           family: 1
         },
-        timeout: 4000
+        timeout: timeoutMs
       });
       const rtt: number = Date.now() - startMs;
-      const result: PortProbeResult = {
+      return {
         ok: true,
         target: `${hostStr}:${portNum}`,
         latencyMs: rtt,
         detail: `TCP 三次握手成功，往返延迟 ${rtt} ms`
       };
-      this.lastResult = result;
-      await ToolHistoryDao.insert({
-        id: 0,
-        toolType: 'probe',
-        inputSummary: `TCP ${result.target}`,
-        outputSummary: `连通成功 · RTT ${rtt} ms`,
-        createdAt: Date.now()
-      });
-      showToast(`TCP ${portNum} 连通 (${rtt}ms)`);
     } catch (err) {
       const e: BusinessError = err as BusinessError;
       const rtt: number = Date.now() - startMs;
-      const result: PortProbeResult = {
+      return {
         ok: false,
         target: `${hostStr}:${portNum}`,
         latencyMs: rtt,
         detail: `连接失败或超时 (${e.message})`
       };
-      this.lastResult = result;
-      await ToolHistoryDao.insert({
-        id: 0,
-        toolType: 'probe',
-        inputSummary: `TCP ${result.target}`,
-        outputSummary: `不可达: ${e.message}`,
-        createdAt: Date.now()
-      });
     } finally {
       try {
         await tcp.close();
       } catch (_closeErr) {
         // Ignore close error
       }
+    }
+  }
+
+  private async runTcpProbe(): Promise<void> {
+    const hostStr: string = this.targetHost.trim();
+    const portNum: number = parseInt(this.targetPort.trim(), 10);
+    if (hostStr === '' || isNaN(portNum) || portNum <= 0 || portNum > 65535) {
+      showToast('请输入有效的 IP/域名和端口 (1-65535)');
+      return;
+    }
+    this.isProbing = true;
+    try {
+      const result: PortProbeResult = await this.probeSinglePort(hostStr, portNum, 4000);
+      this.lastResult = result;
+      await ToolHistoryDao.insert({
+        id: 0,
+        toolType: 'probe',
+        inputSummary: `TCP ${result.target}`,
+        outputSummary: result.ok ? `连通成功 · RTT ${result.latencyMs} ms` : result.detail,
+        createdAt: Date.now()
+      });
+      showToast(result.ok ? `TCP ${portNum} 连通 (${result.latencyMs}ms)` : `TCP ${portNum} 不可达`);
+    } finally {
       this.isProbing = false;
+    }
+  }
+
+  private async runBatchScan(): Promise<void> {
+    const hostStr: string = this.targetHost.trim();
+    if (hostStr === '' || this.isProbing || this.isBatchScanning) {
+      showToast('请先输入目标 IP 或域名');
+      return;
+    }
+    this.isBatchScanning = true;
+    this.batchResults = [];
+    const openPorts: string[] = [];
+    try {
+      for (let i = 0; i < this.commonPorts.length; i++) {
+        const p: number = this.commonPorts[i];
+        const res: PortProbeResult = await this.probeSinglePort(hostStr, p, 1600);
+        const item: BatchPortItem = {
+          port: p,
+          service: this.getPortServiceLabel(p),
+          ok: res.ok,
+          latencyMs: res.latencyMs
+        };
+        const nextList: BatchPortItem[] = [];
+        for (let j = 0; j < this.batchResults.length; j++) {
+          nextList.push(this.batchResults[j]);
+        }
+        nextList.push(item);
+        this.batchResults = nextList;
+        if (res.ok) {
+          openPorts.push(`${p}(${item.service})`);
+        }
+      }
+      await ToolHistoryDao.insert({
+        id: 0,
+        toolType: 'probe',
+        inputSummary: `批量扫描 ${hostStr}`,
+        outputSummary: openPorts.length > 0 ? `开放端口: ${openPorts.join(', ')}` : '常用端口均未开放',
+        createdAt: Date.now()
+      });
+      showToast(`扫描完成，发现 ${openPorts.length} 个开放端口`);
+    } finally {
+      this.isBatchScanning = false;
     }
   }
 
@@ -151,167 +228,235 @@ struct NetProbePage {
         Button('返回')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.BG_PAGE)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             router.back();
           })
         Text('原生 TCP 端口 & HTTP 探针')
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .fontColor(this.palette().textPrimary)
           .layoutWeight(1)
       }
       .width('100%')
       .padding({ left: 14, right: 14, top: 12, bottom: 10 })
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
 
       Scroll() {
         Column({ space: 14 }) {
-        Row({ space: 8 }) {
-          Button('TCP 端口探测')
-            .layoutWeight(1)
-            .height(36)
-            .fontSize(13)
-            .backgroundColor(this.probeMode === 'tcp' ? AppColors.PRIMARY : AppColors.BG_CARD)
-            .fontColor(this.probeMode === 'tcp' ? Color.White : AppColors.TEXT_SECONDARY)
-            .onClick(() => {
-              this.probeMode = 'tcp';
-            })
-
-          Button('HTTP 存活检查')
-            .layoutWeight(1)
-            .height(36)
-            .fontSize(13)
-            .backgroundColor(this.probeMode === 'http' ? AppColors.PRIMARY : AppColors.BG_CARD)
-            .fontColor(this.probeMode === 'http' ? Color.White : AppColors.TEXT_SECONDARY)
-            .onClick(() => {
-              this.probeMode = 'http';
-            })
-        }
-
-        Column({ space: 10 }) {
-          if (this.probeMode === 'tcp') {
-            TextInput({ placeholder: '目标 IP 或域名', text: this.targetHost })
-              .height(42)
-              .onChange((val: string) => {
-                this.targetHost = val;
-              })
-
-            TextInput({ placeholder: '端口号', text: this.targetPort })
-              .height(42)
-              .type(InputType.Number)
-              .onChange((val: string) => {
-                this.targetPort = val;
-              })
-
-            Row({ space: 6 }) {
-              ForEach(this.commonPorts, (p: number) => {
-                Text(`${p}`)
-                  .fontSize(12)
-                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                  .borderRadius(12)
-                  .backgroundColor(this.targetPort === `${p}` ? AppColors.PRIMARY_LIGHT : AppColors.BG_PAGE)
-                  .fontColor(this.targetPort === `${p}` ? AppColors.PRIMARY : AppColors.TEXT_SECONDARY)
-                  .onClick(() => {
-                    this.targetPort = `${p}`;
-                  })
-              }, (p: number) => `${p}`)
-            }
-
-            Button(this.isProbing ? '正在探测中...' : '发起 TCP 探测')
-              .width('100%')
-              .height(42)
-              .backgroundColor(AppColors.PRIMARY)
-              .fontColor(Color.White)
-              .enabled(!this.isProbing && this.targetHost.trim() !== '' && this.targetPort.trim() !== '')
-              .onClick(() => {
-                this.runTcpProbe();
-              })
-          } else {
-            TextInput({ placeholder: '完整 URL（如 https://www.baidu.com）', text: this.targetUrl })
-              .height(42)
-              .onChange((val: string) => {
-                this.targetUrl = val;
-              })
-
-            Button(this.isProbing ? '正在请求中...' : '检测 HTTP 状态')
-              .width('100%')
-              .height(42)
-              .backgroundColor(AppColors.PRIMARY)
-              .fontColor(Color.White)
-              .enabled(!this.isProbing && this.targetUrl.trim() !== '')
-              .onClick(() => {
-                this.runHttpProbe();
-              })
-          }
-        }
-        .width('100%')
-        .padding(14)
-        .backgroundColor(AppColors.BG_CARD)
-        .borderRadius(12)
-        .alignItems(HorizontalAlign.Start)
-
-        if (this.isProbing) {
-          Row({ space: 10 }) {
-            LoadingProgress().width(24).height(24).color(AppColors.PRIMARY)
-            Text('正在建立原生 Socket / HTTP 探测连接...').fontSize(13).fontColor(AppColors.TEXT_SECONDARY)
-          }
-          .width('100%')
-          .padding(14)
-          .backgroundColor(AppColors.BG_CARD)
-          .borderRadius(12)
-        } else if (this.lastResult !== null) {
-          Column({ space: 8 }) {
-            Row({ space: 8 }) {
-              Text(this.lastResult.ok ? '探测通过' : '探测失败')
-                .fontSize(12)
-                .fontWeight(FontWeight.Bold)
-                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                .borderRadius(6)
-                .backgroundColor(this.lastResult.ok ? AppColors.SUCCESS_BG : AppColors.DANGER_BG)
-                .fontColor(this.lastResult.ok ? AppColors.SUCCESS : AppColors.DANGER)
-              Text(this.lastResult.target)
-                .fontSize(14)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(AppColors.TEXT_PRIMARY)
-                .layoutWeight(1)
-            }
-            Text(this.lastResult.detail)
+          Row({ space: 8 }) {
+            Button('TCP 端口探测')
+              .layoutWeight(1)
+              .height(36)
               .fontSize(13)
-              .fontColor(AppColors.TEXT_SECONDARY)
+              .backgroundColor(this.probeMode === 'tcp' ? this.palette().primary : this.palette().bgCard)
+              .fontColor(this.probeMode === 'tcp' ? Color.White : this.palette().textSecondary)
+              .onClick(() => {
+                this.probeMode = 'tcp';
+              })
 
-            if (!this.lastResult.ok) {
-              Button('立即重试')
-                .height(34)
-                .fontSize(12)
-                .backgroundColor(AppColors.DANGER)
-                .fontColor(Color.White)
-                .onClick(() => {
-                  if (this.probeMode === 'tcp') {
+            Button('HTTP 存活检查')
+              .layoutWeight(1)
+              .height(36)
+              .fontSize(13)
+              .backgroundColor(this.probeMode === 'http' ? this.palette().primary : this.palette().bgCard)
+              .fontColor(this.probeMode === 'http' ? Color.White : this.palette().textSecondary)
+              .onClick(() => {
+                this.probeMode = 'http';
+              })
+          }
+
+          Column({ space: 10 }) {
+            if (this.probeMode === 'tcp') {
+              TextInput({ placeholder: '目标 IP 或域名', text: this.targetHost })
+                .height(42)
+                .fontColor(this.palette().textPrimary)
+                .backgroundColor(this.palette().bgInput)
+                .onChange((val: string) => {
+                  this.targetHost = val;
+                })
+
+              TextInput({ placeholder: '端口号', text: this.targetPort })
+                .height(42)
+                .type(InputType.Number)
+                .fontColor(this.palette().textPrimary)
+                .backgroundColor(this.palette().bgInput)
+                .onChange((val: string) => {
+                  this.targetPort = val;
+                })
+
+              Scroll() {
+                Row({ space: 6 }) {
+                  ForEach(this.commonPorts, (p: number) => {
+                    Text(`${p}`)
+                      .fontSize(12)
+                      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                      .borderRadius(12)
+                      .backgroundColor(this.targetPort === `${p}` ? this.palette().primaryLight : this.palette().bgInput)
+                      .fontColor(this.targetPort === `${p}` ? this.palette().primary : this.palette().textSecondary)
+                      .onClick(() => {
+                        this.targetPort = `${p}`;
+                      })
+                  }, (p: number) => `${p}`)
+                }
+              }
+              .scrollable(ScrollDirection.Horizontal)
+              .scrollBar(BarState.Off)
+
+              Row({ space: 8 }) {
+                Button(this.isProbing ? '探测中...' : '单端口探测')
+                  .layoutWeight(1)
+                  .height(42)
+                  .backgroundColor(this.palette().primary)
+                  .fontColor(Color.White)
+                  .enabled(!this.isProbing && !this.isBatchScanning && this.targetHost.trim() !== '' && this.targetPort.trim() !== '')
+                  .onClick(() => {
                     this.runTcpProbe();
-                  } else {
-                    this.runHttpProbe();
-                  }
+                  })
+
+                Button(this.isBatchScanning ? '扫描中...' : '批量扫常用端口')
+                  .layoutWeight(1)
+                  .height(42)
+                  .backgroundColor(this.palette().primaryLight)
+                  .fontColor(this.palette().primary)
+                  .enabled(!this.isProbing && !this.isBatchScanning && this.targetHost.trim() !== '')
+                  .onClick(() => {
+                    this.runBatchScan();
+                  })
+              }
+            } else {
+              TextInput({ placeholder: '完整 URL（如 https://www.baidu.com）', text: this.targetUrl })
+                .height(42)
+                .fontColor(this.palette().textPrimary)
+                .backgroundColor(this.palette().bgInput)
+                .onChange((val: string) => {
+                  this.targetUrl = val;
+                })
+
+              Button(this.isProbing ? '正在请求中...' : '检测 HTTP 状态')
+                .width('100%')
+                .height(42)
+                .backgroundColor(this.palette().primary)
+                .fontColor(Color.White)
+                .enabled(!this.isProbing && this.targetUrl.trim() !== '')
+                .onClick(() => {
+                  this.runHttpProbe();
                 })
             }
           }
           .width('100%')
           .padding(14)
-          .backgroundColor(AppColors.BG_CARD)
+          .backgroundColor(this.palette().bgCard)
           .borderRadius(12)
+          .shadow(getCardShadow(this.isDark))
           .alignItems(HorizontalAlign.Start)
+
+          if (this.isProbing || this.isBatchScanning) {
+            Row({ space: 10 }) {
+              LoadingProgress().width(24).height(24).color(this.palette().primary)
+              Text(this.isBatchScanning ? '正在依次探测常用端口 (22/80/443/3306/6379/8080/8765)...' : '正在建立原生 Socket / HTTP 探测连接...')
+                .fontSize(13)
+                .fontColor(this.palette().textSecondary)
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .padding(14)
+            .backgroundColor(this.palette().bgCard)
+            .borderRadius(12)
+          }
+
+          if (this.lastResult !== null && !this.isProbing) {
+            Column({ space: 8 }) {
+              Row({ space: 8 }) {
+                Text(this.lastResult.ok ? '探测通过' : '探测失败')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Bold)
+                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                  .borderRadius(6)
+                  .backgroundColor(this.lastResult.ok ? this.palette().successBg : this.palette().dangerBg)
+                  .fontColor(this.lastResult.ok ? AppColors.SUCCESS : AppColors.DANGER)
+                Text(this.lastResult.target)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.palette().textPrimary)
+                  .layoutWeight(1)
+              }
+              Text(this.lastResult.detail)
+                .fontSize(13)
+                .fontColor(this.palette().textSecondary)
+
+              if (!this.lastResult.ok) {
+                Button('立即重试')
+                  .height(34)
+                  .fontSize(12)
+                  .backgroundColor(AppColors.DANGER)
+                  .fontColor(Color.White)
+                  .onClick(() => {
+                    if (this.probeMode === 'tcp') {
+                      this.runTcpProbe();
+                    } else {
+                      this.runHttpProbe();
+                    }
+                  })
+              }
+            }
+            .width('100%')
+            .padding(14)
+            .backgroundColor(this.palette().bgCard)
+            .borderRadius(12)
+            .shadow(getCardShadow(this.isDark))
+            .alignItems(HorizontalAlign.Start)
+          }
+
+          if (this.batchResults.length > 0) {
+            Column({ space: 8 }) {
+              Text(`端口扫描矩阵 (${this.targetHost})`)
+                .fontSize(14)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.palette().textPrimary)
+
+              ForEach(this.batchResults, (b: BatchPortItem) => {
+                Row({ space: 10 }) {
+                  Text(`${b.port}`)
+                    .width(52)
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Bold)
+                    .fontFamily('monospace')
+                    .fontColor(this.palette().textPrimary)
+                  Text(b.service)
+                    .layoutWeight(1)
+                    .fontSize(13)
+                    .fontColor(this.palette().textSecondary)
+                  Text(b.ok ? `开放 · ${b.latencyMs}ms` : '关闭/超时')
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Bold)
+                    .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                    .borderRadius(8)
+                    .backgroundColor(b.ok ? this.palette().successBg : this.palette().bgInput)
+                    .fontColor(b.ok ? AppColors.SUCCESS : this.palette().textMuted)
+                }
+                .width('100%')
+                .padding({ top: 6, bottom: 6 })
+              }, (b: BatchPortItem) => `${b.port}_${b.ok}_${b.latencyMs}`)
+            }
+            .width('100%')
+            .padding(14)
+            .backgroundColor(this.palette().bgCard)
+            .borderRadius(12)
+            .shadow(getCardShadow(this.isDark))
+            .alignItems(HorizontalAlign.Start)
+          }
         }
-      }
-      .padding(14)
-      .width('100%')
-      .constraintSize({ maxWidth: 840 })
+        .padding(14)
+        .width('100%')
+        .constraintSize({ maxWidth: 840 })
       }
       .layoutWeight(1)
       .align(Alignment.Top)
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(AppColors.BG_PAGE)
+    .backgroundColor(this.palette().bgPage)
   }
 }

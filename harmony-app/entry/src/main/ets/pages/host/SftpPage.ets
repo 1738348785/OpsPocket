@@ -1,6 +1,7 @@
 import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
-import { AppColors, CARD_SHADOW, Routes, TerminalRouteParams } from '../../common/Constants';
+import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
+import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { delayMs, formatBytes, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
@@ -31,6 +32,7 @@ interface BreadcrumbSegment {
 @Component
 struct SftpPage {
   @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
+  @StorageProp('darkMode') isDark: boolean = false;
   @State host: HostItem = createDefaultHost();
   @State currentPath: string = '/var/log';
   @State files: RemoteFileItem[] = [];
@@ -46,6 +48,10 @@ struct SftpPage {
   private newFileDialog: CustomDialogController | null = null;
   private renameDialog: CustomDialogController | null = null;
   private chmodDialog: CustomDialogController | null = null;
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
 
   async aboutToAppear(): Promise<void> {
     const rawParams: Object | undefined = router.getParams();
@@ -273,8 +279,8 @@ struct SftpPage {
         Button('返回')
           .height(34)
           .fontSize(12)
-          .backgroundColor(AppColors.BG_PAGE)
-          .fontColor(AppColors.TEXT_PRIMARY)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textPrimary)
           .onClick(() => {
             router.back();
           })
@@ -283,12 +289,12 @@ struct SftpPage {
           Text(`SFTP · ${this.host.name}`)
             .fontSize(15)
             .fontWeight(FontWeight.Bold)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .fontColor(this.palette().textPrimary)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(this.host.mode === 'sandbox' ? '沙箱虚拟文件系统（与终端联动）' : 'SSH 网关远程目录')
             .fontSize(11)
-            .fontColor(AppColors.TEXT_SECONDARY)
+            .fontColor(this.palette().textSecondary)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -296,8 +302,8 @@ struct SftpPage {
         Button('+ 文件')
           .height(32)
           .fontSize(11)
-          .backgroundColor(AppColors.PRIMARY_LIGHT)
-          .fontColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primaryLight)
+          .fontColor(this.palette().primary)
           .onClick(() => {
             this.openNewFileDialog();
           })
@@ -305,7 +311,7 @@ struct SftpPage {
         Button('+ 目录')
           .height(32)
           .fontSize(11)
-          .backgroundColor(AppColors.PRIMARY)
+          .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {
             this.openMkdirDialog();
@@ -313,7 +319,7 @@ struct SftpPage {
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 12, bottom: 10 })
-      .backgroundColor(AppColors.BG_CARD)
+      .backgroundColor(this.palette().bgCard)
 
       // Clickable Breadcrumb & Filter
       Column({ space: 8 }) {
@@ -322,8 +328,8 @@ struct SftpPage {
             .height(32)
             .fontSize(11)
             .enabled(this.currentPath !== '/')
-            .backgroundColor(AppColors.BG_CARD)
-            .fontColor(AppColors.TEXT_PRIMARY)
+            .backgroundColor(this.palette().bgCard)
+            .fontColor(this.palette().textPrimary)
             .onClick(() => {
               this.goParentDir();
             })
@@ -333,15 +339,15 @@ struct SftpPage {
               ForEach(this.getBreadcrumbs(), (seg: BreadcrumbSegment, idx: number) => {
                 Row({ space: 4 }) {
                   if (idx > 0) {
-                    Text('›').fontSize(12).fontColor(AppColors.TEXT_MUTED)
+                    Text('›').fontSize(12).fontColor(this.palette().textMuted)
                   }
                   Text(seg.label)
                     .fontSize(12)
                     .fontFamily('monospace')
                     .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                     .borderRadius(6)
-                    .backgroundColor(seg.targetPath === this.currentPath ? AppColors.PRIMARY_LIGHT : AppColors.BG_CARD)
-                    .fontColor(seg.targetPath === this.currentPath ? AppColors.PRIMARY : AppColors.TEXT_SECONDARY)
+                    .backgroundColor(seg.targetPath === this.currentPath ? this.palette().primaryLight : this.palette().bgCard)
+                    .fontColor(seg.targetPath === this.currentPath ? this.palette().primary : this.palette().textSecondary)
                     .onClick(() => {
                       this.currentPath = seg.targetPath;
                       this.loadDirectory();
@@ -357,7 +363,8 @@ struct SftpPage {
 
         TextInput({ placeholder: '过滤当前目录文件名...', text: this.filterText })
           .height(38)
-          .backgroundColor(AppColors.BG_CARD)
+          .fontColor(this.palette().textPrimary)
+          .backgroundColor(this.palette().bgCard)
           .onChange((val: string) => {
             this.filterText = val;
           })
@@ -403,18 +410,18 @@ struct SftpPage {
                         .height(26)
                         .textAlign(TextAlign.Center)
                         .borderRadius(6)
-                        .backgroundColor(item.isDir ? AppColors.WARNING_BG : AppColors.PRIMARY_LIGHT)
-                        .fontColor(item.isDir ? AppColors.WARNING : AppColors.PRIMARY)
+                        .backgroundColor(item.isDir ? this.palette().warningBg : this.palette().primaryLight)
+                        .fontColor(item.isDir ? AppColors.WARNING : this.palette().primary)
 
                       Column({ space: 2 }) {
                         Text(item.name)
                           .fontSize(14)
                           .fontWeight(FontWeight.Medium)
-                          .fontColor(AppColors.TEXT_PRIMARY)
+                          .fontColor(this.palette().textPrimary)
                         Text(`${item.permissions}  ·  ${item.isDir ? '目录' : formatBytes(item.size)}`)
                           .fontSize(11)
                           .fontFamily('monospace')
-                          .fontColor(AppColors.TEXT_MUTED)
+                          .fontColor(this.palette().textMuted)
                       }
                       .alignItems(HorizontalAlign.Start)
                       .layoutWeight(1)
@@ -429,8 +436,8 @@ struct SftpPage {
                         .layoutWeight(1)
                         .height(30)
                         .fontSize(11)
-                        .backgroundColor(AppColors.PRIMARY_LIGHT)
-                        .fontColor(AppColors.PRIMARY)
+                        .backgroundColor(this.palette().primaryLight)
+                        .fontColor(this.palette().primary)
                         .onClick(() => {
                           this.openFile(item);
                         })
@@ -438,8 +445,8 @@ struct SftpPage {
                       Button('改名')
                         .height(30)
                         .fontSize(11)
-                        .backgroundColor(AppColors.BG_PAGE)
-                        .fontColor(AppColors.TEXT_PRIMARY)
+                        .backgroundColor(this.palette().bgInput)
+                        .fontColor(this.palette().textPrimary)
                         .onClick(() => {
                           this.openRenameDialog(item);
                         })
@@ -447,8 +454,8 @@ struct SftpPage {
                       Button('权限')
                         .height(30)
                         .fontSize(11)
-                        .backgroundColor(AppColors.BG_PAGE)
-                        .fontColor(AppColors.TEXT_PRIMARY)
+                        .backgroundColor(this.palette().bgInput)
+                        .fontColor(this.palette().textPrimary)
                         .onClick(() => {
                           this.openChmodDialog(item);
                         })
@@ -456,7 +463,7 @@ struct SftpPage {
                       Button('删除')
                         .height(30)
                         .fontSize(11)
-                        .backgroundColor(AppColors.DANGER_BG)
+                        .backgroundColor(this.palette().dangerBg)
                         .fontColor(AppColors.DANGER)
                         .onClick(async () => {
                           const delRes: SftpActionResult = await this.transport.deletePath(this.host, item.path);
@@ -472,9 +479,9 @@ struct SftpPage {
                   }
                   .width('100%')
                   .padding(12)
-                  .backgroundColor(AppColors.BG_CARD)
+                  .backgroundColor(this.palette().bgCard)
                   .borderRadius(12)
-                  .shadow(CARD_SHADOW)
+                  .shadow(getCardShadow(this.isDark))
                 }
               }, (item: RemoteFileItem) => `${item.path}_${item.size}_${item.permissions}_${item.modifiedAt}`)
             }
@@ -493,6 +500,6 @@ struct SftpPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(AppColors.BG_PAGE)
+    .backgroundColor(this.palette().bgPage)
   }
 }

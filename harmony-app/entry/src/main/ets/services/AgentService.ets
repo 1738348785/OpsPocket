@@ -100,26 +100,29 @@ interface ChatCompletionRequestBody {
 
 export class AgentService {
   private static buildToolsSchema(): OpenAiToolDef[] {
+    const emptyProps: EmptySchemaProps = {};
     const listHostsSchema: ToolSchema = {
       type: 'object',
-      properties: {} as EmptySchemaProps,
+      properties: emptyProps,
       required: []
+    };
+    const searchCmdProps: EmptySchemaProps = {
+      keyword: { type: 'string', description: '搜索关键词，例如 port、nginx、docker' }
     };
     const searchCmdSchema: ToolSchema = {
       type: 'object',
-      properties: {
-        keyword: { type: 'string', description: '搜索关键词，例如 port、nginx、docker' }
-      } as EmptySchemaProps,
+      properties: searchCmdProps,
       required: ['keyword']
+    };
+    const saveBugProps: SaveBugProps = {
+      title: { type: 'string', description: '故障标题' },
+      category: { type: 'string', description: '分类：Linux/Docker/Git/Nginx/ArkTS' },
+      commandText: { type: 'string', description: '核心修复命令' },
+      note: { type: 'string', description: '根因与复盘说明' }
     };
     const saveBugSchema: ToolSchema = {
       type: 'object',
-      properties: {
-        title: { type: 'string', description: '故障标题' },
-        category: { type: 'string', description: '分类：Linux/Docker/Git/Nginx/ArkTS' },
-        commandText: { type: 'string', description: '核心修复命令' },
-        note: { type: 'string', description: '根因与复盘说明' }
-      } as SaveBugProps,
+      properties: saveBugProps,
       required: ['title', 'commandText', 'note']
     };
     return [
@@ -426,7 +429,26 @@ export class AgentService {
         readTimeout: 35000
       });
       const raw: string = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
-      return JSON.parse(raw) as OpenAiResponse;
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        try {
+          const errParsed: OpenAiResponse = JSON.parse(raw) as OpenAiResponse;
+          if (errParsed.error !== undefined && errParsed.error.message !== undefined) {
+            return errParsed;
+          }
+        } catch (_parseErr) {
+          // Fallback to raw HTTP status message
+        }
+        return {
+          error: { message: `HTTP ${resp.responseCode}: ${raw.slice(0, 120)}` }
+        };
+      }
+      try {
+        return JSON.parse(raw) as OpenAiResponse;
+      } catch (_jsonErr) {
+        return {
+          error: { message: `接口返回非 JSON 响应: ${raw.slice(0, 120)}` }
+        };
+      }
     } finally {
       req.destroy();
     }
@@ -475,49 +497,53 @@ export class AgentService {
       }
       messages.push({ role: 'user', content: userContent });
       const tools: OpenAiToolDef[] = AgentService.buildToolsSchema();
-      const firstResp: OpenAiResponse = await AgentService.callOpenAiApi(model, messages, tools);
-      if (firstResp.error !== undefined && firstResp.error.message !== undefined) {
-        return {
-          ok: false,
-          content: '',
-          suggestedCommand: '',
-          toolCalls: [],
-          errorMessage: `模型接口返回错误: ${firstResp.error.message}`
-        };
-      }
-      if (firstResp.choices === undefined || firstResp.choices.length === 0) {
-        return {
-          ok: false,
-          content: '',
-          suggestedCommand: '',
-          toolCalls: [],
-          errorMessage: '模型未返回有效结果，请检查模型名称与 BaseURL'
-        };
-      }
-
-      const firstMsg: ChatCompletionMessage = firstResp.choices[0].message;
       const toolRecords: ToolCallRecord[] = [];
-      let finalContent: string = firstMsg.content !== undefined && firstMsg.content !== null ? firstMsg.content : '';
+      let finalContent: string = '';
 
-      if (firstMsg.tool_calls !== undefined && firstMsg.tool_calls.length > 0) {
-        messages.push({
-          role: 'assistant',
-          content: finalContent,
-          tool_calls: firstMsg.tool_calls
-        });
-        for (let i = 0; i < firstMsg.tool_calls.length; i++) {
-          const tc: OpenAiToolCall = firstMsg.tool_calls[i];
-          const rec: ToolCallRecord = await AgentService.executeLocalTool(tc.function.name, tc.function.arguments);
-          toolRecords.push(rec);
-          messages.push({
-            role: 'tool',
-            tool_call_id: tc.id,
-            content: rec.resultSummary
-          });
+      // Multi-step ReAct loop (up to 3 tool-calling rounds)
+      for (let step = 0; step < 3; step++) {
+        const useTools: OpenAiToolDef[] | null = step < 2 ? tools : null;
+        const resp: OpenAiResponse = await AgentService.callOpenAiApi(model, messages, useTools);
+        if (resp.error !== undefined && resp.error.message !== undefined) {
+          return {
+            ok: false,
+            content: '',
+            suggestedCommand: '',
+            toolCalls: toolRecords,
+            errorMessage: `模型接口返回错误: ${resp.error.message}`
+          };
         }
-        const secondResp: OpenAiResponse = await AgentService.callOpenAiApi(model, messages, null);
-        if (secondResp.choices !== undefined && secondResp.choices.length > 0) {
-          finalContent = secondResp.choices[0].message.content;
+        if (resp.choices === undefined || resp.choices.length === 0) {
+          return {
+            ok: false,
+            content: '',
+            suggestedCommand: '',
+            toolCalls: toolRecords,
+            errorMessage: '模型未返回有效结果，请检查模型名称与 BaseURL'
+          };
+        }
+
+        const msg: ChatCompletionMessage = resp.choices[0].message;
+        const msgText: string = msg.content !== undefined && msg.content !== null ? msg.content : '';
+        if (msg.tool_calls !== undefined && msg.tool_calls.length > 0 && step < 2) {
+          messages.push({
+            role: 'assistant',
+            content: msgText,
+            tool_calls: msg.tool_calls
+          });
+          for (let i = 0; i < msg.tool_calls.length; i++) {
+            const tc: OpenAiToolCall = msg.tool_calls[i];
+            const rec: ToolCallRecord = await AgentService.executeLocalTool(tc.function.name, tc.function.arguments);
+            toolRecords.push(rec);
+            messages.push({
+              role: 'tool',
+              tool_call_id: tc.id,
+              content: rec.resultSummary
+            });
+          }
+        } else {
+          finalContent = msgText;
+          break;
         }
       }
 

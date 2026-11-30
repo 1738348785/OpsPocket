@@ -16,7 +16,9 @@ interface WsConnectPayload {
   host: string;
   port: number;
   username: string;
+  authType: string;
   password: string;
+  privateKey: string;
 }
 
 interface WsInputPayload {
@@ -24,11 +26,19 @@ interface WsInputPayload {
   data: string;
 }
 
+interface WsResizePayload {
+  type: string;
+  cols: number;
+  rows: number;
+}
+
 interface SftpRequestPayload {
   host: string;
   port: number;
   username: string;
+  authType: string;
   password: string;
+  privateKey: string;
   path: string;
   content?: string;
   newPath?: string;
@@ -77,7 +87,9 @@ export class WsSshTransport implements ITerminalTransport {
         host: host.host,
         port: host.port,
         username: host.username,
-        password: host.password
+        authType: host.authType,
+        password: host.password,
+        privateKey: host.privateKey
       };
       this.ws?.send(JSON.stringify(payload));
     });
@@ -163,6 +175,22 @@ export class WsSshTransport implements ITerminalTransport {
     await this.ws.send(JSON.stringify(payload));
   }
 
+  async resize(cols: number, rows: number): Promise<void> {
+    if (this.ws === null || !this.connected) {
+      return;
+    }
+    const payload: WsResizePayload = {
+      type: 'resize',
+      cols: cols,
+      rows: rows
+    };
+    try {
+      await this.ws.send(JSON.stringify(payload));
+    } catch (_err) {
+      // Ignore resize errors during teardown
+    }
+  }
+
   async autocomplete(prefix: string): Promise<string> {
     await this.sendRaw(`${prefix}\t`);
     return '';
@@ -185,6 +213,27 @@ export class WsSshTransport implements ITerminalTransport {
       httpBase = `http://${httpBase.substring(5)}`;
     }
     return httpBase.endsWith('/') ? httpBase.substring(0, httpBase.length - 1) : httpBase;
+  }
+
+  private buildSftpPayload(
+    host: HostItem,
+    path: string,
+    content?: string,
+    newPath?: string,
+    mode?: string
+  ): SftpRequestPayload {
+    return {
+      host: host.host,
+      port: host.port,
+      username: host.username,
+      authType: host.authType,
+      password: host.password,
+      privateKey: host.privateKey,
+      path: path,
+      content: content,
+      newPath: newPath,
+      mode: mode
+    };
   }
 
   private async postSftp(action: string, payload: SftpRequestPayload): Promise<string> {
@@ -210,13 +259,7 @@ export class WsSshTransport implements ITerminalTransport {
   }
 
   async listDir(host: HostItem, path: string): Promise<RemoteFileItem[]> {
-    const raw: string = await this.postSftp('list', {
-      host: host.host,
-      port: host.port,
-      username: host.username,
-      password: host.password,
-      path: path
-    });
+    const raw: string = await this.postSftp('list', this.buildSftpPayload(host, path));
     const parsed: SftpListResponse = JSON.parse(raw) as SftpListResponse;
     if (!parsed.ok || parsed.data === undefined) {
       throw new Error(parsed.error !== undefined ? parsed.error : 'SFTP 列目录失败');
@@ -226,13 +269,7 @@ export class WsSshTransport implements ITerminalTransport {
 
   async readFile(host: HostItem, path: string): Promise<SftpReadResult> {
     try {
-      const raw: string = await this.postSftp('read', {
-        host: host.host,
-        port: host.port,
-        username: host.username,
-        password: host.password,
-        path: path
-      });
+      const raw: string = await this.postSftp('read', this.buildSftpPayload(host, path));
       const parsed: SftpReadResponse = JSON.parse(raw) as SftpReadResponse;
       if (!parsed.ok || parsed.data === undefined) {
         return { ok: false, content: '', error: parsed.error !== undefined ? parsed.error : '读取失败' };
@@ -245,85 +282,28 @@ export class WsSshTransport implements ITerminalTransport {
   }
 
   async writeFile(host: HostItem, path: string, content: string): Promise<SftpActionResult> {
-    try {
-      const raw: string = await this.postSftp('write', {
-        host: host.host,
-        port: host.port,
-        username: host.username,
-        password: host.password,
-        path: path,
-        content: content
-      });
-      const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
-      return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };
-    } catch (err) {
-      const e: BusinessError = err as BusinessError;
-      return { ok: false, error: e.message };
-    }
+    return await this.runSimpleSftp('write', this.buildSftpPayload(host, path, content));
   }
 
   async makeDir(host: HostItem, path: string): Promise<SftpActionResult> {
-    try {
-      const raw: string = await this.postSftp('mkdir', {
-        host: host.host,
-        port: host.port,
-        username: host.username,
-        password: host.password,
-        path: path
-      });
-      const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
-      return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };
-    } catch (err) {
-      const e: BusinessError = err as BusinessError;
-      return { ok: false, error: e.message };
-    }
+    return await this.runSimpleSftp('mkdir', this.buildSftpPayload(host, path));
   }
 
   async renamePath(host: HostItem, oldPath: string, newPath: string): Promise<SftpActionResult> {
-    try {
-      const raw: string = await this.postSftp('rename', {
-        host: host.host,
-        port: host.port,
-        username: host.username,
-        password: host.password,
-        path: oldPath,
-        newPath: newPath
-      });
-      const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
-      return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };
-    } catch (err) {
-      const e: BusinessError = err as BusinessError;
-      return { ok: false, error: e.message };
-    }
+    return await this.runSimpleSftp('rename', this.buildSftpPayload(host, oldPath, undefined, newPath));
   }
 
   async chmodPath(host: HostItem, path: string, octalMode: string): Promise<SftpActionResult> {
-    try {
-      const raw: string = await this.postSftp('chmod', {
-        host: host.host,
-        port: host.port,
-        username: host.username,
-        password: host.password,
-        path: path,
-        mode: octalMode
-      });
-      const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
-      return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };
-    } catch (err) {
-      const e: BusinessError = err as BusinessError;
-      return { ok: false, error: e.message };
-    }
+    return await this.runSimpleSftp('chmod', this.buildSftpPayload(host, path, undefined, undefined, octalMode));
   }
 
   async deletePath(host: HostItem, path: string): Promise<SftpActionResult> {
+    return await this.runSimpleSftp('delete', this.buildSftpPayload(host, path));
+  }
+
+  private async runSimpleSftp(action: string, payload: SftpRequestPayload): Promise<SftpActionResult> {
     try {
-      const raw: string = await this.postSftp('delete', {
-        host: host.host,
-        port: host.port,
-        username: host.username,
-        password: host.password,
-        path: path
-      });
+      const raw: string = await this.postSftp(action, payload);
       const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
       return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };
     } catch (err) {
