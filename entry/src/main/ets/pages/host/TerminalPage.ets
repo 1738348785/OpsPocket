@@ -449,6 +449,7 @@ struct TerminalPage {
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
+      .align(Alignment.Start)
       .width('100%')
       .backgroundColor('#162033')
 
@@ -498,6 +499,7 @@ struct TerminalPage {
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
+      .align(Alignment.Start)
       .width('100%')
       .backgroundColor('#162033')
 

@@ -85,7 +85,7 @@ struct SnippetDetailPage {
           this.categoryInput = cat;
           this.commandInput = cmd;
           this.noteInput = note;
-          showToast('修改已保存至 RdbStore');
+          showToast('修改已保存');
         }
       }),
       autoCancel: true

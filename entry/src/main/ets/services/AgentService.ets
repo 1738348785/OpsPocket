@@ -166,7 +166,7 @@ export class AgentService {
         type: 'function',
         function: {
           name: 'save_bug_log',
-          description: '将一条故障现象与修复命令归档保存到本地 RdbStore 排错知识库',
+          description: '将一条故障现象与修复命令归档保存到本地排错知识库',
           parameters: saveBugSchema
         }
       },
@@ -174,7 +174,7 @@ export class AgentService {
         type: 'function',
         function: {
           name: 'list_open_bugs',
-          description: '查询本地 RdbStore 中所有仍处于“排查中 (open)”状态的未解决故障',
+          description: '查询本地所有仍处于“排查中 (open)”状态的未解决故障',
           parameters: listHostsSchema
         }
       },
@@ -243,7 +243,7 @@ export class AgentService {
         return {
           toolName: 'save_bug_log',
           argsSummary: item.title,
-          resultSummary: `已写入 RdbStore 排错知识库 (id=${newId})`,
+          resultSummary: `已写入排错知识库 (id=${newId})`,
           success: true
         };
       } catch (err) {
@@ -412,7 +412,7 @@ export class AgentService {
       calls.push(rec);
       return {
         ok: true,
-        content: `我已检索本地 RdbStore 主机资产库，当前可用节点如下：\n\n${rec.resultSummary}\n\n建议优先连接「sandbox-web-01（故障演练机）」体验终端排错、SFTP 与 AI 诊断闭环。`,
+        content: `已检索本地主机列表，当前可用节点如下：\n\n${rec.resultSummary}\n\n建议优先连接「sandbox-web-01（故障演练机）」体验终端排错、SFTP 与 AI 诊断闭环。`,
         suggestedCommand: 'df -h && systemctl status nginx',
         toolCalls: calls,
         errorMessage: ''
@@ -608,7 +608,7 @@ export class AgentService {
         content: '',
         suggestedCommand: '',
         toolCalls: [],
-        errorMessage: '模拟异常已开启：请求 Agent 服务超时，请关闭个人中心开关或点击重试。'
+        errorMessage: '模拟异常已开启：请求 Agent 服务超时，请前往「我的 -> 关于 -> 开发者选项」关闭或点击重试。'
       };
     }
 

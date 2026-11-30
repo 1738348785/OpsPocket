@@ -116,7 +116,11 @@ export class ChatDao {
     const store: relationalStore.RdbStore = RdbHelper.getInstance().getStore();
     const rs: relationalStore.ResultSet = await store.querySql('SELECT COUNT(*) AS cnt FROM chat_message');
     try {
-      return rs.goToFirstRow() ? rs.getLong(rs.getColumnIndex('cnt')) : 0;
+      if (!rs.goToFirstRow()) {
+        return 0;
+      }
+      const idx: number = rs.getColumnIndex('cnt');
+      return rs.getLong(idx >= 0 ? idx : 0);
     } finally {
       rs.close();
     }

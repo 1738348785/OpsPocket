@@ -2,7 +2,7 @@ import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, CalcRouteParams, Routes } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
-import { copyToClipboard, formatShortTime, showToast } from '../../common/Utils';
+import { copyToClipboard, formatShortTime, padTwo, showToast } from '../../common/Utils';
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
 import { ToolHistoryItem } from '../../model/ToolHistoryModel';
 import { EmptyStateView } from '../../components/CommonStateViews';
@@ -27,16 +27,21 @@ export struct ToolsHomeTab {
   private timerId: number = -1;
 
   private readonly gridItems: ToolGridEntry[] = [
-    { key: 'probe', badge: 'TCP', title: 'TCP / HTTP 探针', subtitle: '单端口与批量端口扫描', route: Routes.NET_PROBE, calcTab: 0 },
-    { key: 'chmod', badge: '755', title: 'chmod 权限勾选', subtitle: '九宫格秒算 rwx 权限', route: Routes.OPS_CALC, calcTab: 0 },
-    { key: 'cron', badge: 'CRON', title: 'Cron 表达式生成', subtitle: '点选预设 + 中文释义', route: Routes.OPS_CALC, calcTab: 1 },
+    { key: 'probe', badge: 'TCP', title: 'TCP / HTTP 探针', subtitle: '单端口与常用端口扫描', route: Routes.NET_PROBE, calcTab: 0 },
+    { key: 'chmod', badge: '755', title: 'chmod 权限计算', subtitle: '九宫格 rwx 八进制转换', route: Routes.OPS_CALC, calcTab: 0 },
+    { key: 'cron', badge: 'CRON', title: 'Cron 表达式', subtitle: '定时预设与中文释义', route: Routes.OPS_CALC, calcTab: 1 },
     { key: 'cidr', badge: '/24', title: 'IPv4 / CIDR 子网', subtitle: '掩码、广播与可用主机', route: Routes.OPS_CALC, calcTab: 2 },
-    { key: 'base', badge: '0xFF', title: '进制与原反补码', subtitle: '四进制输入与 MB/MiB', route: Routes.OPS_CALC, calcTab: 3 },
-    { key: 'hash', badge: 'SHA', title: '编解码 · 哈希 · UUID', subtitle: 'Base64·URL·MD5·SHA256', route: Routes.OPS_CALC, calcTab: 4 }
+    { key: 'base', badge: 'HEX', title: '进制与位运算', subtitle: '四进制与存储单位换算', route: Routes.OPS_CALC, calcTab: 3 },
+    { key: 'hash', badge: 'SHA', title: '编码 · 哈希 · UUID', subtitle: 'Base64 / URL / 摘要', route: Routes.OPS_CALC, calcTab: 4 }
   ];
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
+  }
+
+  private formatLiveClock(): string {
+    const d: Date = new Date(this.nowSec * 1000);
+    return `${padTwo(d.getHours())}:${padTwo(d.getMinutes())}:${padTwo(d.getSeconds())}`;
   }
 
   aboutToAppear(): void {
@@ -58,82 +63,108 @@ export struct ToolsHomeTab {
   }
 
   async loadHistory(): Promise<void> {
-    this.historyList = await ToolHistoryDao.queryRecent(30);
+    try {
+      this.historyList = await ToolHistoryDao.queryRecent(30);
+    } catch (_err) {
+      // Ignore query failure before database is ready
+    }
   }
 
   build() {
     Column() {
       // Header
-      Row() {
-        Column({ space: 2 }) {
-          Text('运维实用工具箱')
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.palette().textPrimary)
-          Text('触控优先 · 原生网络探针与加密计算')
-            .fontSize(12)
-            .fontColor(this.palette().textSecondary)
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
+      Column({ space: 2 }) {
+        Text('工具箱')
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.palette().textPrimary)
+        Text('网络探针与运维计算')
+          .fontSize(12)
+          .fontColor(this.palette().textSecondary)
       }
       .width('100%')
+      .alignItems(HorizontalAlign.Start)
       .padding({ left: 16, right: 16, top: 14, bottom: 10 })
       .backgroundColor(this.palette().bgCard)
+      .border({ width: { bottom: 0.5 }, color: this.palette().border })
 
       Scroll() {
         Column({ space: 14 }) {
-          // Live Unix Timestamp Card
-          Row({ space: 10 }) {
-            Column({ space: 2 }) {
-              Text('实时 Unix 时间戳（点击复制）')
+          // Clean 2-row Unix Timestamp Card (prevents number/unit wrapping)
+          Column({ space: 8 }) {
+            Row({ space: 6 }) {
+              Text('Unix 时间戳')
+                .fontSize(12)
+                .fontColor(this.palette().textMuted)
+              Blank()
+              Button('复制秒')
+                .height(28)
                 .fontSize(11)
-                .fontColor(AppColors.TEXT_MUTED)
-              Text(`${this.nowSec} s`)
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontFamily('monospace')
-                .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+                .padding({ left: 10, right: 10 })
+                .backgroundColor(this.palette().bgInput)
+                .fontColor(this.palette().textPrimary)
+                .onClick(() => {
+                  copyToClipboard(`${this.nowSec}`, '已复制秒级时间戳');
+                })
+
+              Button('复制毫秒')
+                .height(28)
+                .fontSize(11)
+                .padding({ left: 10, right: 10 })
+                .backgroundColor(this.palette().primaryLight)
+                .fontColor(this.palette().primary)
+                .onClick(() => {
+                  copyToClipboard(`${Date.now()}`, '已复制毫秒级时间戳');
+                })
             }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
 
-            Button('复制秒')
-              .height(32)
-              .fontSize(12)
-              .backgroundColor(AppColors.BG_TERMINAL_BAR)
-              .fontColor(Color.White)
-              .onClick(() => {
-                copyToClipboard(`${this.nowSec}`, '已复制秒级时间戳');
-              })
+            Row() {
+              Row({ space: 4 }) {
+                Text(`${this.nowSec}`)
+                  .fontSize(24)
+                  .fontWeight(FontWeight.Bold)
+                  .fontFamily('monospace')
+                  .fontColor(this.palette().textPrimary)
+                  .maxLines(1)
+                Text('s')
+                  .fontSize(13)
+                  .fontFamily('monospace')
+                  .fontColor(this.palette().textMuted)
+                  .margin({ bottom: 2 })
+              }
+              .alignItems(VerticalAlign.Bottom)
 
-            Button('复制毫秒')
-              .height(32)
-              .fontSize(12)
-              .backgroundColor(this.palette().primary)
-              .fontColor(Color.White)
-              .onClick(() => {
-                copyToClipboard(`${Date.now()}`, '已复制毫秒级时间戳');
-              })
+              Blank()
+
+              Text(this.formatLiveClock())
+                .fontSize(12)
+                .fontFamily('monospace')
+                .fontColor(this.palette().textMuted)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Bottom)
           }
           .width('100%')
           .padding(14)
-          .backgroundColor(AppColors.BG_TERMINAL)
-          .borderRadius(12)
+          .backgroundColor(this.palette().bgCard)
+          .borderRadius(14)
           .shadow(getCardShadow(this.isDark))
 
-          // Symmetrical 6-card Grid (2x3 on Phone, 3x2 on Tablet)
+          // Calm 6-card Tool Grid (2x3 on Phone, 3x2 on Tablet)
           Grid() {
             ForEach(this.gridItems, (entry: ToolGridEntry) => {
               GridItem() {
                 Column({ space: 6 }) {
                   Text(entry.badge)
-                    .fontSize(11)
-                    .fontWeight(FontWeight.Bold)
-                    .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                    .fontSize(10)
+                    .fontWeight(FontWeight.Medium)
+                    .fontFamily('monospace')
+                    .padding({ left: 7, right: 7, top: 2, bottom: 2 })
                     .borderRadius(6)
-                    .backgroundColor(this.palette().primaryLight)
-                    .fontColor(this.palette().primary)
+                    .backgroundColor(this.palette().bgInput)
+                    .fontColor(this.palette().textSecondary)
                   Text(entry.title)
                     .fontSize(14)
                     .fontWeight(FontWeight.Bold)
@@ -142,14 +173,14 @@ export struct ToolsHomeTab {
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text(entry.subtitle)
                     .fontSize(11)
-                    .fontColor(this.palette().textSecondary)
+                    .fontColor(this.palette().textMuted)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
                 .width('100%')
                 .padding(12)
                 .backgroundColor(this.palette().bgCard)
-                .borderRadius(12)
+                .borderRadius(14)
                 .shadow(getCardShadow(this.isDark))
                 .alignItems(HorizontalAlign.Start)
                 .onClick(() => {
@@ -166,36 +197,41 @@ export struct ToolsHomeTab {
           .columnsGap(10)
           .rowsGap(10)
           .width('100%')
-          .height(isWideScreen(this.currentBreakpoint) ? 186 : 276)
+          .height(isWideScreen(this.currentBreakpoint) ? 190 : 284)
 
-          // HTTP Status & Common Port Quick Dictionary Banner
+          // HTTP Status & Common Port Quick Reference Card
           Row({ space: 10 }) {
-            Text('DICT')
-              .fontSize(11)
-              .fontWeight(FontWeight.Bold)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+            Text('HTTP')
+              .fontSize(10)
+              .fontWeight(FontWeight.Medium)
+              .fontFamily('monospace')
+              .padding({ left: 7, right: 7, top: 3, bottom: 3 })
               .borderRadius(6)
-              .backgroundColor(this.palette().warningBg)
-              .fontColor(AppColors.WARNING)
+              .backgroundColor(this.palette().bgInput)
+              .fontColor(this.palette().textSecondary)
             Column({ space: 2 }) {
-              Text('HTTP 状态码 & 常见服务端口速查字典')
+              Text('HTTP 状态码与常用端口')
                 .fontSize(14)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.palette().textPrimary)
-              Text('秒查 502/504/403 排查方向与 22/3306/6379 等端口')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text('502 / 504 / 403 排查与 22 / 3306 / 6379 速查')
                 .fontSize(11)
-                .fontColor(this.palette().textSecondary)
+                .fontColor(this.palette().textMuted)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
-            Text('进入 ›')
-              .fontSize(12)
-              .fontColor(this.palette().primary)
+            Text('›')
+              .fontSize(18)
+              .fontColor(this.palette().textMuted)
           }
           .width('100%')
-          .padding(12)
+          .padding(14)
           .backgroundColor(this.palette().bgCard)
-          .borderRadius(12)
+          .borderRadius(14)
           .shadow(getCardShadow(this.isDark))
           .onClick(() => {
             const routeParams: CalcRouteParams = { tab: 5 };
@@ -207,28 +243,29 @@ export struct ToolsHomeTab {
 
           // History Section Header
           Row() {
-            Text('最近探测与计算历史（RdbStore）')
-              .fontSize(15)
+            Text('最近记录')
+              .fontSize(14)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.palette().textPrimary)
               .layoutWeight(1)
             if (this.historyList.length > 0) {
-              Text('清空历史')
+              Text('清空')
                 .fontSize(12)
-                .fontColor(AppColors.DANGER)
+                .fontColor(this.palette().textMuted)
                 .onClick(async () => {
                   await ToolHistoryDao.clearAll();
                   await this.loadHistory();
-                  showToast('已清空工具历史');
+                  showToast('已清空记录');
                 })
             }
           }
           .width('100%')
+          .padding({ left: 2, right: 2, top: 4 })
 
           if (this.historyList.length === 0) {
             EmptyStateView({
               title: '暂无工具执行记录',
-              subtitle: '在探针或计算器保存结果后将自动沉淀在这里'
+              subtitle: '在探针或计算器保存结果后将自动记录在这里'
             })
           } else {
             Column({ space: 8 }) {
@@ -236,11 +273,12 @@ export struct ToolsHomeTab {
                 Row({ space: 10 }) {
                   Text(hist.toolType.toUpperCase())
                     .fontSize(10)
-                    .fontWeight(FontWeight.Bold)
+                    .fontWeight(FontWeight.Medium)
+                    .fontFamily('monospace')
                     .padding({ left: 6, right: 6, top: 3, bottom: 3 })
                     .borderRadius(6)
-                    .backgroundColor(this.palette().primaryLight)
-                    .fontColor(this.palette().primary)
+                    .backgroundColor(this.palette().bgInput)
+                    .fontColor(this.palette().textSecondary)
 
                   Column({ space: 2 }) {
                     Text(hist.inputSummary)
@@ -261,10 +299,13 @@ export struct ToolsHomeTab {
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
 
-                  Button('删')
+                  Button('删除')
+                    .type(ButtonType.Normal)
                     .height(28)
                     .fontSize(11)
-                    .backgroundColor(this.palette().bgInput)
+                    .padding({ left: 8, right: 8 })
+                    .borderRadius(6)
+                    .backgroundColor(Color.Transparent)
                     .fontColor(AppColors.DANGER)
                     .onClick(async () => {
                       await ToolHistoryDao.deleteById(hist.id);
@@ -275,7 +316,7 @@ export struct ToolsHomeTab {
                 .width('100%')
                 .padding(12)
                 .backgroundColor(this.palette().bgCard)
-                .borderRadius(10)
+                .borderRadius(12)
                 .shadow(getCardShadow(this.isDark))
                 .onClick(() => {
                   copyToClipboard(`${hist.inputSummary} -> ${hist.outputSummary}`, '已复制结果');

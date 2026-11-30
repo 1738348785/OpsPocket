@@ -483,6 +483,7 @@ struct OpsCalcPage {
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
+      .align(Alignment.Start)
       .width('100%')
 
       Scroll() {

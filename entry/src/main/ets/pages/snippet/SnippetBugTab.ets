@@ -44,7 +44,7 @@ export struct SnippetBugTab {
       await delayMs(180);
       if (simError) {
         this.hasError = true;
-        this.errorMsg = '模拟加载失败已触发，请点击重试或关闭个人中心测试开关。';
+        this.errorMsg = '模拟加载失败已触发，可点击重试或前往「我的 -> 关于 -> 开发者选项」关闭。';
         return;
       }
       const rows: CommandBugItem[] = await CommandBugDao.queryPage(
@@ -191,6 +191,7 @@ export struct SnippetBugTab {
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
+      .align(Alignment.Start)
       .width('100%')
 
       if (this.isLoading && !this.isRefreshing) {

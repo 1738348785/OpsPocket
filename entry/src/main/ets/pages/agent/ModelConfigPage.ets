@@ -58,7 +58,7 @@ struct ModelConfigPage {
           }
           await PrefsHelper.getInstance().saveModels(nextList);
           this.models = nextList;
-          showToast(isCreate ? '已新增自定义模型' : '模型配置已保存到 Preferences');
+          showToast(isCreate ? '已新增自定义模型' : '模型配置已保存');
         }
       }),
       autoCancel: true

@@ -14,6 +14,11 @@ interface ContentBlock {
   text: string;
 }
 
+interface QuickPromptItem {
+  label: string;
+  prompt: string;
+}
+
 @Component
 export struct AgentChatTab {
   @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
@@ -29,16 +34,16 @@ export struct AgentChatTab {
   @State lastError: string = '';
   @State lastFailedPrompt: string = '';
   @State activeModelName: string = 'DeepSeek-V3';
-  @State runModeLabel: string = '离线演示引擎';
+  @State runModeLabel: string = '离线模式';
 
   private scroller: Scroller = new Scroller();
   private dangerDialog: CustomDialogController | null = null;
-  private readonly quickPrompts: string[] = [
-    '帮我查看当前有哪些主机和沙箱',
-    '有哪些未解决的排查中故障？',
-    '帮我探测 10.0.2.2:8765 端口连通性',
-    '分析一下 Nginx 502 和磁盘 98% 怎么排查',
-    '把刚才的问题归档到排错日志'
+  private readonly quickPrompts: QuickPromptItem[] = [
+    { label: '查主机与沙箱', prompt: '帮我查看当前有哪些主机和沙箱' },
+    { label: '未解决故障', prompt: '有哪些未解决的排查中故障？' },
+    { label: '探测端口', prompt: '帮我探测 10.0.2.2:8765 端口连通性' },
+    { label: '排查 502 / 磁盘', prompt: '分析一下 Nginx 502 和磁盘 98% 怎么排查' },
+    { label: '归档排错日志', prompt: '把刚才的问题归档到排错日志' }
   ];
 
   aboutToAppear(): void {
@@ -54,20 +59,24 @@ export struct AgentChatTab {
   }
 
   async loadState(): Promise<void> {
-    const prefs: PrefsHelper = PrefsHelper.getInstance();
-    const model: ModelProfileItem | null = await prefs.getActiveModel();
-    const mode: string = await prefs.getRunMode();
-    if (model !== null) {
-      this.activeModelName = model.name;
+    try {
+      const prefs: PrefsHelper = PrefsHelper.getInstance();
+      const model: ModelProfileItem | null = await prefs.getActiveModel();
+      const mode: string = await prefs.getRunMode();
+      if (model !== null) {
+        this.activeModelName = model.name;
+      }
+      this.runModeLabel = (mode === 'live' && model !== null && model.apiKey.trim() !== '')
+        ? '云端模式'
+        : '离线模式';
+      this.sessions = await ChatDao.listSessions();
+      this.messages = await ChatDao.queryMessages(this.currentSessionId, 120);
+      setTimeout(() => {
+        this.scroller.scrollEdge(Edge.Bottom);
+      }, 50);
+    } catch (_err) {
+      // Ignore storage read failure before initialization
     }
-    this.runModeLabel = (mode === 'live' && model !== null && model.apiKey.trim() !== '')
-      ? '云端多轮 Tool Calling'
-      : '离线演示引擎';
-    this.sessions = await ChatDao.listSessions();
-    this.messages = await ChatDao.queryMessages(this.currentSessionId, 120);
-    setTimeout(() => {
-      this.scroller.scrollEdge(Edge.Bottom);
-    }, 50);
   }
 
   private async createNewSession(): Promise<void> {
@@ -259,7 +268,9 @@ export struct AgentChatTab {
             .fontColor(this.palette().textPrimary)
           Text(`${this.activeModelName} · ${this.runModeLabel}`)
             .fontSize(12)
-            .fontColor(this.palette().primary)
+            .fontColor(this.palette().textSecondary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -296,6 +307,7 @@ export struct AgentChatTab {
       .width('100%')
       .padding({ left: 16, right: 16, top: 14, bottom: 10 })
       .backgroundColor(this.palette().bgCard)
+      .border({ width: { bottom: 0.5 }, color: this.palette().border })
 
       if (isWideScreen(this.currentBreakpoint)) {
         // Tablet Master-Detail Layout
@@ -410,6 +422,7 @@ export struct AgentChatTab {
         }
         .scrollable(ScrollDirection.Horizontal)
         .scrollBar(BarState.Off)
+        .align(Alignment.Start)
         .width('100%')
 
         this.ChatWorkspacePane()
@@ -423,26 +436,6 @@ export struct AgentChatTab {
   @Builder
   ChatWorkspacePane() {
     Column() {
-      Scroll() {
-        Row({ space: 8 }) {
-          ForEach(this.quickPrompts, (qp: string) => {
-            Text(qp)
-              .fontSize(11)
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .borderRadius(12)
-              .backgroundColor(this.palette().bgCard)
-              .fontColor(this.palette().textSecondary)
-              .onClick(() => {
-                this.sendPrompt(qp);
-              })
-          }, (qp: string) => qp)
-        }
-        .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-      }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .width('100%')
-
       List({ space: 10, scroller: this.scroller }) {
         ForEach(this.messages, (msg: ChatMessageItem) => {
           ListItem() {
@@ -603,37 +596,62 @@ export struct AgentChatTab {
         .backgroundColor(this.palette().dangerBg)
       }
 
-      Row({ space: 8 }) {
-        TextInput({ placeholder: '问 Agent：查主机、分析报错、生成命令...', text: this.inputText })
-          .layoutWeight(1)
-          .height(40)
-          .fontColor(this.palette().textPrimary)
-          .placeholderColor(this.palette().textMuted)
-          .backgroundColor(this.palette().bgInput)
-          .onChange((val: string) => {
-            this.inputText = val;
-          })
-          .onSubmit(() => {
-            this.sendPrompt();
-          })
-
-        if (this.isSending) {
-          LoadingProgress().width(28).height(28).color(this.palette().primary)
+      Column({ space: 0 }) {
+        Scroll() {
+          Row({ space: 6 }) {
+            ForEach(this.quickPrompts, (qp: QuickPromptItem) => {
+              Text(qp.label)
+                .fontSize(11)
+                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .borderRadius(12)
+                .backgroundColor(this.palette().bgInput)
+                .fontColor(this.palette().textSecondary)
+                .onClick(() => {
+                  this.inputText = qp.prompt;
+                })
+            }, (qp: QuickPromptItem) => qp.label)
+          }
+          .padding({ left: 12, right: 12, top: 8, bottom: 4 })
         }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .align(Alignment.Start)
+        .width('100%')
 
-        Button(this.isSending ? '思考中' : '发送')
-          .height(40)
-          .fontSize(13)
-          .enabled(!this.isSending && this.inputText.trim() !== '')
-          .backgroundColor(this.palette().primary)
-          .fontColor(Color.White)
-          .onClick(() => {
-            this.sendPrompt();
-          })
+        Row({ space: 8 }) {
+          TextInput({ placeholder: '问 Agent：查主机、分析报错、生成命令...', text: this.inputText })
+            .layoutWeight(1)
+            .height(40)
+            .fontColor(this.palette().textPrimary)
+            .placeholderColor(this.palette().textMuted)
+            .backgroundColor(this.palette().bgInput)
+            .onChange((val: string) => {
+              this.inputText = val;
+            })
+            .onSubmit(() => {
+              this.sendPrompt();
+            })
+
+          if (this.isSending) {
+            LoadingProgress().width(28).height(28).color(this.palette().primary)
+          }
+
+          Button(this.isSending ? '思考中' : '发送')
+            .height(40)
+            .fontSize(13)
+            .enabled(!this.isSending && this.inputText.trim() !== '')
+            .backgroundColor(this.palette().primary)
+            .fontColor(Color.White)
+            .onClick(() => {
+              this.sendPrompt();
+            })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 6, bottom: 10 })
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 8, bottom: 10 })
       .backgroundColor(this.palette().bgCard)
+      .border({ width: { top: 0.5 }, color: this.palette().border })
     }
     .width('100%')
     .layoutWeight(1)

@@ -1,10 +1,9 @@
 import { router } from '@kit.ArkUI';
-import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, Routes } from '../../common/Constants';
 import { THEME_KEY, ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
-import { copyToClipboard, openExternalUrl, showToast } from '../../common/Utils';
+import { copyToClipboard, showToast } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
 import { CommandBugDao } from '../../database/CommandBugDao';
 import { HostDao } from '../../database/HostDao';
@@ -33,7 +32,6 @@ export struct ProfileTab {
   @State toolCount: number = 0;
   @State fontSize: number = 13;
   @State runMode: string = 'sandbox';
-  @State simulateError: boolean = false;
   @State backupPreview: string = '';
 
   private profileDialog: CustomDialogController | null = null;
@@ -52,15 +50,22 @@ export struct ProfileTab {
   }
 
   async loadProfileData(): Promise<void> {
-    const prefs: PrefsHelper = PrefsHelper.getInstance();
-    this.profile = await prefs.getProfileInfo();
-    this.fontSize = await prefs.getTerminalFontSize();
-    this.runMode = await prefs.getRunMode();
-    this.simulateError = await prefs.getSimulateLoadError();
-    this.hostCount = await HostDao.count();
-    this.snippetCount = await CommandBugDao.countByKind();
-    this.chatCount = await ChatDao.count();
-    this.toolCount = await ToolHistoryDao.count();
+    try {
+      const prefs: PrefsHelper = PrefsHelper.getInstance();
+      this.profile = await prefs.getProfileInfo();
+      this.fontSize = await prefs.getTerminalFontSize();
+      this.runMode = await prefs.getRunMode();
+    } catch (_err) {
+      // Ignore prefs read failure
+    }
+    try {
+      this.hostCount = await HostDao.count();
+      this.snippetCount = await CommandBugDao.countByKind();
+      this.chatCount = await ChatDao.count();
+      this.toolCount = await ToolHistoryDao.count();
+    } catch (_err) {
+      // Ignore RdbStore count failure before initialization
+    }
   }
 
   private openProfileEditor(): void {
@@ -70,7 +75,7 @@ export struct ProfileTab {
         onConfirm: async (updated: ProfileInfo) => {
           await PrefsHelper.getInstance().saveProfileInfo(updated);
           this.profile = updated;
-          showToast('开发者名片已更新');
+          showToast('个人信息已更新');
         }
       }),
       autoCancel: true
@@ -98,50 +103,53 @@ export struct ProfileTab {
     this.importDialog.open();
   }
 
-  private openUrl(url: string): void {
-    const rawCtx: Context | undefined = this.getUIContext().getHostContext();
-    if (rawCtx === undefined) {
-      copyToClipboard(url, '已复制链接到剪贴板');
-      return;
-    }
-    const ctx: common.UIAbilityContext = rawCtx as common.UIAbilityContext;
-    openExternalUrl(ctx, url);
-  }
-
   build() {
-    Scroll() {
-      Column({ space: 14 }) {
-        // GitHub Developer Card
-        Column({ space: 10 }) {
+    Column() {
+      // Top header bar
+      Row() {
+        Text('我的')
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.palette().textPrimary)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 14, bottom: 10 })
+      .backgroundColor(this.palette().bgCard)
+      .border({ width: { bottom: 0.5 }, color: this.palette().border })
+
+      Scroll() {
+        Column({ space: 14 }) {
+          // Compact User Header Card
           Row({ space: 12 }) {
             Text('>_')
-              .width(52)
-              .height(52)
+              .width(48)
+              .height(48)
               .textAlign(TextAlign.Center)
-              .fontSize(22)
+              .fontSize(20)
               .fontWeight(FontWeight.Bold)
               .fontFamily('monospace')
               .fontColor(AppColors.TEXT_TERMINAL_CYAN)
               .backgroundColor(AppColors.BG_TERMINAL)
-              .borderRadius(26)
+              .borderRadius(14)
 
             Column({ space: 3 }) {
               Text(this.profile.name)
-                .fontSize(18)
+                .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.palette().textPrimary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(this.profile.role)
                 .fontSize(12)
                 .fontColor(this.palette().textSecondary)
-              Text(`GitHub: @${this.profile.githubUser}`)
-                .fontSize(12)
-                .fontColor(this.palette().primary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
 
             Button('编辑')
-              .height(32)
+              .height(30)
               .fontSize(12)
               .backgroundColor(this.palette().bgInput)
               .fontColor(this.palette().textPrimary)
@@ -149,273 +157,412 @@ export struct ProfileTab {
                 this.openProfileEditor();
               })
           }
+          .width('100%')
+          .padding(16)
+          .backgroundColor(this.palette().bgCard)
+          .borderRadius(14)
+          .shadow(getCardShadow(this.isDark))
 
-          Row({ space: 8 }) {
-            Button('访问 GitHub 主页')
-              .layoutWeight(1)
-              .height(36)
-              .fontSize(12)
-              .backgroundColor(AppColors.BG_TERMINAL)
-              .fontColor(Color.White)
-              .onClick(() => {
-                this.openUrl(this.profile.githubUrl);
-              })
-
-            Button('打开开源仓库')
-              .layoutWeight(1)
-              .height(36)
-              .fontSize(12)
-              .backgroundColor(this.palette().primaryLight)
-              .fontColor(this.palette().primary)
-              .onClick(() => {
-                this.openUrl(this.profile.repoUrl);
-              })
-          }
-
-          Text(`仓库地址：${this.profile.repoUrl}（点击复制）`)
-            .fontSize(11)
-            .fontFamily('monospace')
-            .fontColor(this.palette().textMuted)
-            .onClick(() => {
-              copyToClipboard(this.profile.repoUrl, '开源仓库地址已复制');
-            })
-        }
-        .width('100%')
-        .padding(16)
-        .backgroundColor(this.palette().bgCard)
-        .borderRadius(14)
-        .shadow(getCardShadow(this.isDark))
-        .alignItems(HorizontalAlign.Start)
-
-        // RdbStore Live Stats
-        Row({ space: 8 }) {
-          this.StatBox(`${this.hostCount}`, '主机节点')
-          this.StatBox(`${this.snippetCount}`, '指令/排错')
-          this.StatBox(`${this.chatCount}`, 'Agent消息')
-          this.StatBox(`${this.toolCount}`, '工具记录')
-        }
-        .width('100%')
-
-        if (isWideScreen(this.currentBreakpoint)) {
-          Row({ space: 14 }) {
-            Column() {
-              this.PreferencesCard()
+          // Unified Reactive 4-Column Stats Card (no primitive @Builder parameters)
+          Row() {
+            Column({ space: 3 }) {
+              Text(`${this.hostCount}`)
+                .fontSize(19)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.palette().textPrimary)
+              Text('主机')
+                .fontSize(11)
+                .fontColor(this.palette().textMuted)
             }
             .layoutWeight(1)
+            .alignItems(HorizontalAlign.Center)
 
-            Column() {
-              this.DatabaseCard()
+            Column()
+              .width(0.5)
+              .height(28)
+              .backgroundColor(this.palette().border)
+
+            Column({ space: 3 }) {
+              Text(`${this.snippetCount}`)
+                .fontSize(19)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.palette().textPrimary)
+              Text('指令')
+                .fontSize(11)
+                .fontColor(this.palette().textMuted)
             }
             .layoutWeight(1)
+            .alignItems(HorizontalAlign.Center)
+
+            Column()
+              .width(0.5)
+              .height(28)
+              .backgroundColor(this.palette().border)
+
+            Column({ space: 3 }) {
+              Text(`${this.chatCount}`)
+                .fontSize(19)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.palette().textPrimary)
+              Text('会话')
+                .fontSize(11)
+                .fontColor(this.palette().textMuted)
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Center)
+
+            Column()
+              .width(0.5)
+              .height(28)
+              .backgroundColor(this.palette().border)
+
+            Column({ space: 3 }) {
+              Text(`${this.toolCount}`)
+                .fontSize(19)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.palette().textPrimary)
+              Text('记录')
+                .fontSize(11)
+                .fontColor(this.palette().textMuted)
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Center)
           }
           .width('100%')
-          .alignItems(VerticalAlign.Top)
-        } else {
-          this.PreferencesCard()
-          this.DatabaseCard()
+          .padding({ top: 14, bottom: 14 })
+          .backgroundColor(this.palette().bgCard)
+          .borderRadius(14)
+          .shadow(getCardShadow(this.isDark))
+
+          if (isWideScreen(this.currentBreakpoint)) {
+            Row({ space: 14 }) {
+              Column({ space: 14 }) {
+                this.AppearanceCard()
+                this.ConnectionCard()
+              }
+              .layoutWeight(1)
+
+              Column({ space: 14 }) {
+                this.DataCard()
+                this.AboutCard()
+              }
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+          } else {
+            this.AppearanceCard()
+            this.ConnectionCard()
+            this.DataCard()
+            this.AboutCard()
+          }
         }
+        .width('100%')
+        .constraintSize({ maxWidth: 960 })
+        .padding(14)
       }
-      .width('100%')
-      .constraintSize({ maxWidth: 960 })
-      .padding(14)
+      .layoutWeight(1)
+      .align(Alignment.Top)
     }
     .width('100%')
     .height('100%')
-    .align(Alignment.Top)
     .backgroundColor(this.palette().bgPage)
   }
 
   @Builder
-  PreferencesCard() {
-    Column({ space: 12 }) {
-      Text('外观、运行模式与调试偏好（Preferences）')
-        .fontSize(15)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.palette().textPrimary)
+  AppearanceCard() {
+    Column({ space: 6 }) {
+      Text('外观与终端')
+        .fontSize(12)
+        .fontColor(this.palette().textMuted)
+        .padding({ left: 6 })
 
-      Row() {
-        Column({ space: 2 }) {
-          Text('深色主题（暗黑模式）')
-            .fontSize(14)
-            .fontColor(this.palette().textPrimary)
-          Text('全局切换深色极客界面并持久化偏好')
-            .fontSize(11)
-            .fontColor(this.palette().textMuted)
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.isDark })
-          .onChange(async (isOn: boolean) => {
-            AppStorage.setOrCreate<boolean>(THEME_KEY, isOn);
-            await PrefsHelper.getInstance().setDarkMode(isOn);
-            showToast(isOn ? '已切换为深色主题' : '已切换为浅色主题');
-          })
-      }
+      Column({ space: 0 }) {
+        Row({ space: 12 }) {
+          Column({ space: 2 }) {
+            Text('深色模式')
+              .fontSize(14)
+              .fontColor(this.palette().textPrimary)
+            Text('切换深浅色界面并自动保存')
+              .fontSize(11)
+              .fontColor(this.palette().textMuted)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
 
-      Row() {
-        Column({ space: 2 }) {
-          Text('真实联机模式（SSH 网关 + 云端 API）')
-            .fontSize(14)
-            .fontColor(this.palette().textPrimary)
-          Text('关闭时优先走本地仿真沙箱与离线演示引擎')
-            .fontSize(11)
-            .fontColor(this.palette().textMuted)
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.runMode === 'live' })
-          .onChange(async (isOn: boolean) => {
-            this.runMode = isOn ? 'live' : 'sandbox';
-            await PrefsHelper.getInstance().setRunMode(this.runMode);
-            showToast(isOn ? '已切换为真实联机模式' : '已切换为本地沙箱模式');
-          })
-      }
-
-      Row() {
-        Column({ space: 2 }) {
-          Text('模拟加载异常（验收测试专用开关）')
-            .fontSize(14)
-            .fontColor(this.palette().textPrimary)
-          Text('开启后列表页与 Agent 将模拟网络超时并展示重试按钮')
-            .fontSize(11)
-            .fontColor(this.palette().textMuted)
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.simulateError })
-          .onChange(async (isOn: boolean) => {
-            this.simulateError = isOn;
-            await PrefsHelper.getInstance().setSimulateLoadError(isOn);
-            showToast(isOn ? '已开启模拟失败开关' : '已恢复正常加载');
-          })
-      }
-
-      Column({ space: 4 }) {
-        Row() {
-          Text(`终端字体大小：${this.fontSize} fp`)
-            .fontSize(14)
-            .fontColor(this.palette().textPrimary)
-          Blank()
-          Text('11 ~ 18 fp').fontSize(11).fontColor(this.palette().textMuted)
+          Toggle({ type: ToggleType.Switch, isOn: this.isDark })
+            .onChange(async (isOn: boolean) => {
+              AppStorage.setOrCreate<boolean>(THEME_KEY, isOn);
+              await PrefsHelper.getInstance().setDarkMode(isOn);
+              showToast(isOn ? '已切换为深色模式' : '已切换为浅色模式');
+            })
         }
         .width('100%')
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
 
-        Slider({
-          value: this.fontSize,
-          min: 11,
-          max: 18,
-          step: 1
-        })
-          .onChange(async (val: number) => {
-            const rounded: number = Math.round(val);
-            this.fontSize = rounded;
-            await PrefsHelper.getInstance().setTerminalFontSize(rounded);
+        Divider().color(this.palette().border).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+        Column({ space: 4 }) {
+          Row() {
+            Text('终端字号')
+              .fontSize(14)
+              .fontColor(this.palette().textPrimary)
+            Blank()
+            Text(`${this.fontSize} fp`)
+              .fontSize(12)
+              .fontFamily('monospace')
+              .fontColor(this.palette().textMuted)
+          }
+          .width('100%')
+
+          Slider({
+            value: this.fontSize,
+            min: 11,
+            max: 18,
+            step: 1
           })
-      }
-
-      Button('配置大模型 API Key 与 SSH 网关')
+            .onChange(async (val: number) => {
+              const rounded: number = Math.round(val);
+              this.fontSize = rounded;
+              await PrefsHelper.getInstance().setTerminalFontSize(rounded);
+            })
+        }
         .width('100%')
-        .height(38)
-        .backgroundColor(this.palette().primaryLight)
-        .fontColor(this.palette().primary)
-        .onClick(() => {
-          router.pushUrl({ url: Routes.MODEL_CONFIG });
-        })
+        .padding({ left: 16, right: 16, top: 12, bottom: 10 })
+      }
+      .width('100%')
+      .backgroundColor(this.palette().bgCard)
+      .borderRadius(14)
+      .shadow(getCardShadow(this.isDark))
     }
     .width('100%')
-    .padding(14)
-    .backgroundColor(this.palette().bgCard)
-    .borderRadius(14)
-    .shadow(getCardShadow(this.isDark))
     .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
-  DatabaseCard() {
-    Column({ space: 10 }) {
-      Text('本地数据库管理（RdbStore）')
-        .fontSize(15)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.palette().textPrimary)
-      Text('支持导出/导入主机与知识库 JSON（密码/私钥自动脱敏、导入去重）')
-        .fontSize(11)
+  ConnectionCard() {
+    Column({ space: 6 }) {
+      Text('连接与服务')
+        .fontSize(12)
         .fontColor(this.palette().textMuted)
+        .padding({ left: 6 })
 
-      Row({ space: 8 }) {
-        Button('导出脱敏 JSON 备份')
+      Column({ space: 0 }) {
+        Row({ space: 12 }) {
+          Column({ space: 2 }) {
+            Text('真实联机模式')
+              .fontSize(14)
+              .fontColor(this.palette().textPrimary)
+            Text('关闭时使用本地沙箱与离线引擎')
+              .fontSize(11)
+              .fontColor(this.palette().textMuted)
+          }
+          .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          .height(38)
-          .fontSize(12)
-          .backgroundColor(this.palette().bgInput)
-          .fontColor(this.palette().textPrimary)
-          .onClick(async () => {
-            this.backupPreview = await RdbHelper.getInstance().exportAllToJson();
-            copyToClipboard(this.backupPreview, '脱敏备份 JSON 已复制');
-          })
 
-        Button('导入 JSON 恢复')
+          Toggle({ type: ToggleType.Switch, isOn: this.runMode === 'live' })
+            .onChange(async (isOn: boolean) => {
+              this.runMode = isOn ? 'live' : 'sandbox';
+              await PrefsHelper.getInstance().setRunMode(this.runMode);
+              showToast(isOn ? '已切换为真实联机模式' : '已切换为本地沙箱模式');
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+
+        Divider().color(this.palette().border).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('模型 API 与 SSH 网关')
+              .fontSize(14)
+              .fontColor(this.palette().textPrimary)
+            Text('配置大模型 API Key 与网关地址')
+              .fontSize(11)
+              .fontColor(this.palette().textMuted)
+          }
+          .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          .height(38)
-          .fontSize(12)
-          .backgroundColor(this.palette().primaryLight)
-          .fontColor(this.palette().primary)
-          .onClick(() => {
-            this.openImportDialog();
-          })
+
+          Text('›')
+            .fontSize(18)
+            .fontColor(this.palette().textMuted)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => {
+          router.pushUrl({ url: Routes.MODEL_CONFIG });
+        })
       }
       .width('100%')
+      .backgroundColor(this.palette().bgCard)
+      .borderRadius(14)
+      .shadow(getCardShadow(this.isDark))
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
 
-      Button('恢复默认预置数据')
-        .width('100%')
-        .height(36)
+  @Builder
+  DataCard() {
+    Column({ space: 6 }) {
+      Text('数据与备份')
         .fontSize(12)
-        .backgroundColor(this.palette().dangerBg)
-        .fontColor(AppColors.DANGER)
+        .fontColor(this.palette().textMuted)
+        .padding({ left: 6 })
+
+      Column({ space: 0 }) {
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('导出脱敏备份')
+              .fontSize(14)
+              .fontColor(this.palette().textPrimary)
+            Text('导出主机与知识库 JSON，密码与私钥自动脱敏')
+              .fontSize(11)
+              .fontColor(this.palette().textMuted)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Text('导出 ›')
+            .fontSize(12)
+            .fontColor(this.palette().primary)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(async () => {
+          this.backupPreview = await RdbHelper.getInstance().exportAllToJson();
+          copyToClipboard(this.backupPreview, '脱敏备份 JSON 已复制');
+        })
+
+        Divider().color(this.palette().border).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('导入 JSON 恢复')
+              .fontSize(14)
+              .fontColor(this.palette().textPrimary)
+            Text('按名称去重后追加恢复至本地数据')
+              .fontSize(11)
+              .fontColor(this.palette().textMuted)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Text('导入 ›')
+            .fontSize(12)
+            .fontColor(this.palette().primary)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => {
+          this.openImportDialog();
+        })
+
+        Divider().color(this.palette().border).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('恢复预置数据')
+              .fontSize(14)
+              .fontColor(AppColors.DANGER)
+            Text('重置主机、指令与会话为初始演练样本')
+              .fontSize(11)
+              .fontColor(this.palette().textMuted)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Text('重置')
+            .fontSize(12)
+            .fontColor(AppColors.DANGER)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .onClick(async () => {
           await RdbHelper.getInstance().resetToSeedData();
           await this.loadProfileData();
           showToast('已重置为初始预置数据');
         })
 
-      if (this.backupPreview !== '') {
-        Scroll() {
-          Text(this.backupPreview)
+        if (this.backupPreview !== '') {
+          Divider().color(this.palette().border).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+          Column({ space: 8 }) {
+            Row() {
+              Text('备份预览')
+                .fontSize(11)
+                .fontColor(this.palette().textMuted)
+              Blank()
+              Text('收起')
+                .fontSize(11)
+                .fontColor(this.palette().primary)
+                .onClick(() => {
+                  this.backupPreview = '';
+                })
+            }
             .width('100%')
-            .fontSize(11)
-            .fontFamily('monospace')
-            .fontColor(AppColors.TEXT_TERMINAL_GREEN)
+
+            Scroll() {
+              Text(this.backupPreview)
+                .width('100%')
+                .fontSize(11)
+                .fontFamily('monospace')
+                .fontColor(AppColors.TEXT_TERMINAL_GREEN)
+            }
+            .constraintSize({ maxHeight: 160 })
+            .width('100%')
+            .padding(10)
+            .backgroundColor(AppColors.BG_TERMINAL)
+            .borderRadius(8)
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 10, bottom: 14 })
         }
-        .constraintSize({ maxHeight: 190 })
-        .width('100%')
-        .padding(10)
-        .backgroundColor(AppColors.BG_TERMINAL)
-        .borderRadius(8)
       }
+      .width('100%')
+      .backgroundColor(this.palette().bgCard)
+      .borderRadius(14)
+      .shadow(getCardShadow(this.isDark))
     }
     .width('100%')
-    .padding(14)
-    .backgroundColor(this.palette().bgCard)
-    .borderRadius(14)
-    .shadow(getCardShadow(this.isDark))
     .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
-  StatBox(valueText: string, label: string) {
-    Column({ space: 3 }) {
-      Text(valueText)
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.palette().primary)
-      Text(label)
-        .fontSize(11)
-        .fontColor(this.palette().textSecondary)
+  AboutCard() {
+    Column({ space: 6 }) {
+      Text('关于')
+        .fontSize(12)
+        .fontColor(this.palette().textMuted)
+        .padding({ left: 6 })
+
+      Row({ space: 10 }) {
+        Column({ space: 2 }) {
+          Text('关于 OpsPocket')
+            .fontSize(14)
+            .fontColor(this.palette().textPrimary)
+          Text('开源仓库、作者信息与调试选项')
+            .fontSize(11)
+            .fontColor(this.palette().textMuted)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Text('›')
+          .fontSize(18)
+          .fontColor(this.palette().textMuted)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+      .backgroundColor(this.palette().bgCard)
+      .borderRadius(14)
+      .shadow(getCardShadow(this.isDark))
+      .onClick(() => {
+        router.pushUrl({ url: Routes.ABOUT });
+      })
     }
-    .layoutWeight(1)
-    .padding({ top: 12, bottom: 12 })
-    .backgroundColor(this.palette().bgCard)
-    .borderRadius(12)
-    .shadow(getCardShadow(this.isDark))
-    .alignItems(HorizontalAlign.Center)
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 }

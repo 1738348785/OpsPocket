@@ -371,6 +371,7 @@ struct SftpPage {
           }
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
+          .align(Alignment.Start)
           .layoutWeight(1)
         }
 

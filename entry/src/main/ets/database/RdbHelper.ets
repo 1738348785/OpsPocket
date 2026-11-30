@@ -174,10 +174,14 @@ export class RdbHelper {
     const store: relationalStore.RdbStore = this.getStore();
     const rs: relationalStore.ResultSet = await store.querySql('SELECT COUNT(*) AS cnt FROM host_item');
     let hostCount: number = 0;
-    if (rs.goToFirstRow()) {
-      hostCount = rs.getLong(rs.getColumnIndex('cnt'));
+    try {
+      if (rs.goToFirstRow()) {
+        const idx: number = rs.getColumnIndex('cnt');
+        hostCount = rs.getLong(idx >= 0 ? idx : 0);
+      }
+    } finally {
+      rs.close();
     }
-    rs.close();
     if (hostCount === 0) {
       await this.insertSeedData();
     }
@@ -397,10 +401,14 @@ export class RdbHelper {
   private async countTable(store: relationalStore.RdbStore, table: string): Promise<number> {
     const rs: relationalStore.ResultSet = await store.querySql(`SELECT COUNT(*) AS cnt FROM ${table}`);
     let cnt: number = 0;
-    if (rs.goToFirstRow()) {
-      cnt = rs.getLong(rs.getColumnIndex('cnt'));
+    try {
+      if (rs.goToFirstRow()) {
+        const idx: number = rs.getColumnIndex('cnt');
+        cnt = rs.getLong(idx >= 0 ? idx : 0);
+      }
+    } finally {
+      rs.close();
     }
-    rs.close();
     return cnt;
   }
 
@@ -723,7 +731,7 @@ export class RdbHelper {
     const welcomeMsg: relationalStore.ValuesBucket = {
       'session_id': 'default',
       'role': 'assistant',
-      'content': '你好！我是 OpsPocket AI 运维 Agent。\n\n你可以直接向我提问，例如：\n• 「帮我查看当前有哪些主机和沙箱」\n• 「分析一下 Nginx 502 和磁盘 98% 怎么排查」\n• 「帮我查一下端口占用的命令」\n• 「把刚才的问题记录到排错日志」\n\n支持配置 DeepSeek / 通义千问 / 硅基流动 / 本地 Ollama，也内置离线零配置演示引擎（调用真实本地 RdbStore 工具）。',
+      'content': '你好！我是 OpsPocket AI 运维 Agent。\n\n你可以直接向我提问，例如：\n• 「帮我查看当前有哪些主机和沙箱」\n• 「分析一下 Nginx 502 和磁盘 98% 怎么排查」\n• 「帮我查一下端口占用的命令」\n• 「把刚才的问题记录到排错日志」\n\n支持配置 DeepSeek / 通义千问 / 硅基流动 / 本地 Ollama，也内置离线演示引擎（支持查询本地主机、指令与排错记录）。',
       'tool_calls_json': '[]',
       'suggested_command': 'df -h && systemctl status nginx',
       'created_at': now

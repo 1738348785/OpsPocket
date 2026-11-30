@@ -30,6 +30,7 @@ export class Routes {
   static readonly GLOBAL_SEARCH: string = 'pages/snippet/GlobalSearchPage';
   static readonly NET_PROBE: string = 'pages/tools/NetProbePage';
   static readonly OPS_CALC: string = 'pages/tools/OpsCalcPage';
+  static readonly ABOUT: string = 'pages/profile/AboutPage';
 }
 
 export interface TerminalRouteParams {

@@ -61,7 +61,7 @@ export struct HostListTab {
       await delayMs(200);
       if (simError) {
         this.hasError = true;
-        this.errorMsg = '已开启「模拟加载失败」开关，可前往个人中心关闭或点击重试。';
+        this.errorMsg = '已开启「模拟加载异常」，可前往「我的 -> 关于 -> 开发者选项」关闭或点击重试。';
         this.isLoading = false;
         this.isRefreshing = false;
         return;

@@ -623,7 +623,7 @@ export struct ModelProfileDialog {
         .onChange((val: string) => {
           this.draftModelName = val;
         })
-      TextInput({ placeholder: 'API Key（仅保存在本地 Preferences）', text: this.draftApiKey })
+      TextInput({ placeholder: 'API Key（仅保存在本机）', text: this.draftApiKey })
         .height(40)
         .type(InputType.Password)
         .fontColor(this.palette().textPrimary)
@@ -986,7 +986,7 @@ export struct ImportBackupDialog {
         .fontSize(17)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.palette().textPrimary)
-      Text('粘贴导出的 OpsPocket JSON，将按名称去重后追加至本地 RdbStore（已脱敏的密码/私钥置空）。')
+      Text('粘贴导出的 OpsPocket JSON，将按名称去重后追加至本地数据（已脱敏的密码/私钥置空）。')
         .fontSize(12)
         .fontColor(this.palette().textSecondary)
       TextArea({ placeholder: '在此粘贴 {"app": "OpsPocket", ...} 备份 JSON', text: this.draftJson })

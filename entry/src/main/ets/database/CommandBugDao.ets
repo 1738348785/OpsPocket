@@ -155,7 +155,11 @@ export class CommandBugDao {
     }
     const rs: relationalStore.ResultSet = await store.querySql(sql, args);
     try {
-      return rs.goToFirstRow() ? rs.getLong(rs.getColumnIndex('cnt')) : 0;
+      if (!rs.goToFirstRow()) {
+        return 0;
+      }
+      const idx: number = rs.getColumnIndex('cnt');
+      return rs.getLong(idx >= 0 ? idx : 0);
     } finally {
       rs.close();
     }
