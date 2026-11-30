@@ -26,44 +26,18 @@ export class PrefsHelper {
     if (!seeded) {
       const defaults: ModelProfileItem[] = [
         {
-          id: 'deepseek-chat',
-          name: 'DeepSeek-V3 (推荐)',
+          id: 'deepseek',
+          name: 'DeepSeek',
           provider: 'DeepSeek',
           baseUrl: 'https://api.deepseek.com/v1',
           apiKey: '',
-          modelName: 'deepseek-chat',
-          temperature: 0.3
-        },
-        {
-          id: 'qwen-plus',
-          name: '通义千问 Qwen-Plus',
-          provider: 'Aliyun DashScope',
-          baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-          apiKey: '',
-          modelName: 'qwen-plus',
-          temperature: 0.3
-        },
-        {
-          id: 'siliconflow',
-          name: '硅基流动 Qwen2.5-72B',
-          provider: 'SiliconFlow',
-          baseUrl: 'https://api.siliconflow.cn/v1',
-          apiKey: '',
-          modelName: 'Qwen/Qwen2.5-72B-Instruct',
-          temperature: 0.3
-        },
-        {
-          id: 'local-ollama',
-          name: '局域网 Ollama',
-          provider: 'Ollama',
-          baseUrl: 'http://10.0.2.2:11434/v1',
-          apiKey: 'ollama',
-          modelName: 'qwen2.5:7b',
-          temperature: 0.2
+          modelName: '',
+          temperature: 0.3,
+          cachedModels: []
         }
       ];
       await this.saveModels(defaults);
-      await this.setString('active_model_id', 'deepseek-chat');
+      await this.setString('active_model_id', 'deepseek');
       await this.setString('bridge_url', 'ws://10.0.2.2:8765');
       await this.setString('bridge_token', 'opspocket-dev-token');
       await this.setString('run_mode', 'sandbox');
@@ -176,7 +150,7 @@ export class PrefsHelper {
   }
 
   async getActiveModelId(): Promise<string> {
-    return await this.getString('active_model_id', 'deepseek-chat');
+    return await this.getString('active_model_id', 'deepseek');
   }
 
   async setActiveModelId(id: string): Promise<void> {
@@ -187,7 +161,24 @@ export class PrefsHelper {
     const raw: string = await this.getString('models_json', '[]');
     try {
       const parsed: ModelProfileItem[] = JSON.parse(raw) as ModelProfileItem[];
-      return Array.isArray(parsed) ? parsed : [];
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+      const normalized: ModelProfileItem[] = [];
+      for (let i = 0; i < parsed.length; i++) {
+        const item: ModelProfileItem = parsed[i];
+        normalized.push({
+          id: item.id,
+          name: item.name,
+          provider: item.provider,
+          baseUrl: item.baseUrl,
+          apiKey: item.apiKey,
+          modelName: item.modelName,
+          temperature: item.temperature,
+          cachedModels: Array.isArray(item.cachedModels) ? item.cachedModels : []
+        });
+      }
+      return normalized;
     } catch (_err) {
       return [];
     }

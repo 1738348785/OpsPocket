@@ -440,102 +440,6 @@ export class RdbHelper {
         'remark': '模拟 Docker 容器异常退出与 CUDA 显存满载排查',
         'is_pinned': 1,
         'updated_at': now - 10000
-      },
-      {
-        'name': 'aliyun-ecs-prod（SSH 示例）',
-        'mode': 'ssh',
-        'host': '192.168.1.100',
-        'port': 22,
-        'username': 'root',
-        'password': '',
-        'group_name': '云服务器',
-        'remark': '配置真实 IP/密码并启动 ssh-bridge 后即可远程直连',
-        'is_pinned': 0,
-        'updated_at': now - 20000
-      },
-      {
-        'name': 'lab-ubuntu-4090（实验室主机）',
-        'mode': 'ssh',
-        'host': '10.10.20.88',
-        'port': 22,
-        'username': 'ubuntu',
-        'password': '',
-        'group_name': '实验室',
-        'remark': '校园内网深度学习训练节点',
-        'is_pinned': 0,
-        'updated_at': now - 30000
-      },
-      {
-        'name': 'tencent-lighthouse-blog',
-        'mode': 'ssh',
-        'host': '192.168.10.21',
-        'port': 22,
-        'username': 'lighthouse',
-        'password': '',
-        'group_name': '云服务器',
-        'remark': '个人博客与 Hexo 静态部署机',
-        'is_pinned': 0,
-        'updated_at': now - 40000
-      },
-      {
-        'name': 'raspberrypi-home-nas',
-        'mode': 'ssh',
-        'host': '192.168.31.12',
-        'port': 22,
-        'username': 'pi',
-        'password': '',
-        'group_name': '实验室',
-        'remark': '树莓派 5 家庭轻量化容器节点',
-        'is_pinned': 0,
-        'updated_at': now - 50000
-      },
-      {
-        'name': 'wsl2-local-dev',
-        'mode': 'ssh',
-        'host': '10.0.2.2',
-        'port': 2222,
-        'username': 'dev',
-        'password': '',
-        'group_name': '实验室',
-        'remark': '宿主机 WSL2 Ubuntu 24.04 开发环境',
-        'is_pinned': 0,
-        'updated_at': now - 60000
-      },
-      {
-        'name': 'k8s-worker-node-01',
-        'mode': 'ssh',
-        'host': '172.16.0.15',
-        'port': 22,
-        'username': 'ops',
-        'password': '',
-        'group_name': '云服务器',
-        'remark': '容器编排测试集群工作节点',
-        'is_pinned': 0,
-        'updated_at': now - 70000
-      },
-      {
-        'name': 'mysql-master-db',
-        'mode': 'ssh',
-        'host': '172.16.0.33',
-        'port': 22,
-        'username': 'dba',
-        'password': '',
-        'group_name': '云服务器',
-        'remark': '主数据库节点（3306 端口探针常用目标）',
-        'is_pinned': 0,
-        'updated_at': now - 80000
-      },
-      {
-        'name': 'redis-cache-01',
-        'mode': 'ssh',
-        'host': '172.16.0.40',
-        'port': 22,
-        'username': 'ops',
-        'password': '',
-        'group_name': '云服务器',
-        'remark': 'Redis 缓存节点（6379）',
-        'is_pinned': 0,
-        'updated_at': now - 90000
       }
     ];
     for (let i = 0; i < hosts.length; i++) {
@@ -731,53 +635,11 @@ export class RdbHelper {
     const welcomeMsg: relationalStore.ValuesBucket = {
       'session_id': 'default',
       'role': 'assistant',
-      'content': '你好！我是 OpsPocket AI 运维 Agent。\n\n你可以直接向我提问，例如：\n• 「帮我查看当前有哪些主机和沙箱」\n• 「分析一下 Nginx 502 和磁盘 98% 怎么排查」\n• 「帮我查一下端口占用的命令」\n• 「把刚才的问题记录到排错日志」\n\n支持配置 DeepSeek / 通义千问 / 硅基流动 / 本地 Ollama，也内置离线演示引擎（支持查询本地主机、指令与排错记录）。',
+      'content': '你好！我是 OpsPocket AI 运维 Agent。\n\n你可以直接向我提问，例如：\n• 「帮我查看当前有哪些主机和沙箱」\n• 「分析一下 Nginx 502 和磁盘 98% 怎么排查」\n• 「帮我查一下端口占用的命令」\n• 「把刚才的问题记录到排错日志」\n\n支持任意 OpenAI 兼容接口（可点击「模型/网关」动态拉取可用模型列表并切换）及本地离线命令引擎。',
       'tool_calls_json': '[]',
       'suggested_command': 'df -h && systemctl status nginx',
       'created_at': now
     };
     await store.insert('chat_message', welcomeMsg);
-
-    const histories: relationalStore.ValuesBucket[] = [
-      {
-        'tool_type': 'chmod',
-        'input_summary': 'Owner:rwx Group:r-x Other:r-x',
-        'output_summary': '755 (rwxr-xr-x) -> chmod 755 app.sh',
-        'created_at': now - 5000
-      },
-      {
-        'tool_type': 'cidr',
-        'input_summary': '192.168.1.100/24',
-        'output_summary': '网络: 192.168.1.0 | 掩码: 255.255.255.0 | 可用主机: 254',
-        'created_at': now - 15000
-      },
-      {
-        'tool_type': 'cron',
-        'input_summary': '0 3 * * *',
-        'output_summary': '每天凌晨 03:00 执行日志轮转与备份',
-        'created_at': now - 25000
-      },
-      {
-        'tool_type': 'probe',
-        'input_summary': 'TCP 127.0.0.1:80',
-        'output_summary': '连通成功 · RTT 4 ms',
-        'created_at': now - 35000
-      },
-      {
-        'tool_type': 'hash',
-        'input_summary': 'SHA-256("opspocket")',
-        'output_summary': '9c7f...（CryptoArchitectureKit 摘要）',
-        'created_at': now - 45000
-      },
-      {
-        'tool_type': 'chmod',
-        'input_summary': 'Owner:rw- Group:r-- Other:r--',
-        'output_summary': '644 (rw-r--r--) -> chmod 644 nginx.conf',
-        'created_at': now - 55000
-      }
-    ];
-    for (let i = 0; i < histories.length; i++) {
-      await store.insert('tool_history', histories[i]);
-    }
   }
 }

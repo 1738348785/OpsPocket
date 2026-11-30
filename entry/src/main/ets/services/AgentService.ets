@@ -1,6 +1,14 @@
 import { http, socket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { ChatMessageItem, ModelProfileItem, ToolCallRecord } from '../model/AgentModel';
+import {
+  ChatMessageItem,
+  ModelFetchResult,
+  ModelProfileItem,
+  ToolCallRecord,
+  isLocalApiEndpoint,
+  normalizeBaseUrl,
+  parseModelIdsFromJson
+} from '../model/AgentModel';
 import { HostItem } from '../model/HostModel';
 import { CommandBugItem } from '../model/CommandBugModel';
 import { PrefsHelper } from '../database/PrefsHelper';
@@ -524,13 +532,74 @@ export class AgentService {
     return {
       ok: true,
       content:
-        `【离线智能演示引擎】已收到请求：「${prompt}」\n\n` +
+        `【离线智能引擎】已收到请求：「${prompt}」\n\n` +
         `本地知识库检索：\n${searchRec.resultSummary}\n\n` +
-        '提示：在「模型与网关配置」填入 DeepSeek / 千问 / 硅基流动 API Key 并切换为真实模式，即可连接云端大模型执行完整 Tool Calling。',
+        '提示：在「模型与网关配置」填写 BaseURL 与 API Key、拉取并选择模型后开启真实云端模式，即可连接真实大模型执行完整 Tool Calling。',
       suggestedCommand: 'df -h && free -m',
       toolCalls: calls,
       errorMessage: ''
     };
+  }
+
+  private static async requestGetModels(url: string, apiKey: string): Promise<ModelFetchResult> {
+    const headers: Record<string, string> = {
+      'Accept': 'application/json'
+    };
+    const cleanKey: string = apiKey.trim();
+    if (cleanKey !== '') {
+      headers['Authorization'] = `Bearer ${cleanKey}`;
+    }
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await req.request(url, {
+        method: http.RequestMethod.GET,
+        header: headers,
+        connectTimeout: 10000,
+        readTimeout: 15000
+      });
+      const raw: string = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        let errDetail: string = `HTTP ${resp.responseCode}`;
+        try {
+          const errObj: OpenAiResponse = JSON.parse(raw) as OpenAiResponse;
+          if (errObj.error !== undefined && errObj.error.message !== undefined && errObj.error.message !== '') {
+            errDetail = `${errDetail}: ${errObj.error.message}`;
+          }
+        } catch (_e) {
+          // Keep HTTP status message
+        }
+        return { ok: false, models: [], errorMessage: errDetail };
+      }
+      const models: string[] = parseModelIdsFromJson(raw);
+      if (models.length === 0) {
+        return { ok: false, models: [], errorMessage: '接口返回成功但未解析到模型列表，可手动输入模型标识' };
+      }
+      return { ok: true, models: models, errorMessage: '' };
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      return { ok: false, models: [], errorMessage: `请求失败: ${e.message}` };
+    } finally {
+      req.destroy();
+    }
+  }
+
+  static async fetchAvailableModels(baseUrl: string, apiKey: string): Promise<ModelFetchResult> {
+    const cleanBase: string = normalizeBaseUrl(baseUrl);
+    if (!cleanBase.startsWith('http://') && !cleanBase.startsWith('https://')) {
+      return { ok: false, models: [], errorMessage: 'Base URL 必须以 http:// 或 https:// 开头' };
+    }
+    const primary: ModelFetchResult = await AgentService.requestGetModels(`${cleanBase}/models`, apiKey);
+    if (primary.ok) {
+      return primary;
+    }
+    if (cleanBase.endsWith('/v1')) {
+      const rootBase: string = cleanBase.substring(0, cleanBase.length - 3);
+      const ollamaFallback: ModelFetchResult = await AgentService.requestGetModels(`${rootBase}/api/tags`, '');
+      if (ollamaFallback.ok) {
+        return ollamaFallback;
+      }
+    }
+    return primary;
   }
 
   private static async callOpenAiApi(
@@ -538,9 +607,7 @@ export class AgentService {
     messages: ChatCompletionMessage[],
     tools: OpenAiToolDef[] | null
   ): Promise<OpenAiResponse> {
-    const cleanBase: string = profile.baseUrl.endsWith('/')
-      ? profile.baseUrl.substring(0, profile.baseUrl.length - 1)
-      : profile.baseUrl;
+    const cleanBase: string = normalizeBaseUrl(profile.baseUrl);
     const url: string = `${cleanBase}/chat/completions`;
     const bodyObj: ChatCompletionRequestBody = tools !== null
       ? {
@@ -556,9 +623,12 @@ export class AgentService {
         };
 
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${profile.apiKey}`
+      'Content-Type': 'application/json'
     };
+    const cleanKey: string = profile.apiKey.trim();
+    if (cleanKey !== '') {
+      headers['Authorization'] = `Bearer ${cleanKey}`;
+    }
     const req: http.HttpRequest = http.createHttp();
     try {
       const resp: http.HttpResponse = await req.request(url, {
@@ -614,8 +684,18 @@ export class AgentService {
 
     const runMode: string = await prefs.getRunMode();
     const model: ModelProfileItem | null = await prefs.getActiveModel();
-    if (runMode !== 'live' || model === null || model.apiKey.trim() === '') {
+    const hasAuth: boolean = model !== null && (model.apiKey.trim() !== '' || isLocalApiEndpoint(model.baseUrl));
+    if (runMode !== 'live' || model === null || model.baseUrl.trim() === '' || !hasAuth) {
       return await AgentService.runOfflineAgent(prompt, contextLog, history);
+    }
+    if (model.modelName.trim() === '') {
+      return {
+        ok: false,
+        content: '',
+        suggestedCommand: '',
+        toolCalls: [],
+        errorMessage: '已开启真实联机模式，但尚未选择模型。请前往「模型/网关配置」点击「获取模型」选择具体模型。'
+      };
     }
 
     try {
@@ -707,8 +787,14 @@ export class AgentService {
   }
 
   static async testModelConnectivity(profile: ModelProfileItem): Promise<string> {
-    if (profile.apiKey.trim() === '') {
-      return '未填写 API Key（当前可使用离线演示引擎）';
+    if (profile.baseUrl.trim() === '') {
+      return '请先填写 Base URL';
+    }
+    if (profile.apiKey.trim() === '' && !isLocalApiEndpoint(profile.baseUrl)) {
+      return '未填写 API Key（若需连接远程服务请先填写 Key）';
+    }
+    if (profile.modelName.trim() === '') {
+      return '未选择模型：请先点击「获取模型」从接口拉取并选择模型';
     }
     try {
       const resp: OpenAiResponse = await AgentService.callOpenAiApi(

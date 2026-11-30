@@ -5,7 +5,13 @@ import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManag
 import { copyToClipboard, formatShortTime, isDangerousCommand, showToast } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
-import { ChatMessageItem, ChatSessionSummary, ModelProfileItem, ToolCallRecord } from '../../model/AgentModel';
+import {
+  ChatMessageItem,
+  ChatSessionSummary,
+  ModelProfileItem,
+  ToolCallRecord,
+  isLocalApiEndpoint
+} from '../../model/AgentModel';
 import { AgentReply, AgentService } from '../../services/AgentService';
 import { DangerCommandDialog } from '../../components/EditConfirmDialog';
 
@@ -33,7 +39,7 @@ export struct AgentChatTab {
   @State isSending: boolean = false;
   @State lastError: string = '';
   @State lastFailedPrompt: string = '';
-  @State activeModelName: string = 'DeepSeek-V3';
+  @State activeModelName: string = '未选择模型';
   @State runModeLabel: string = '离线模式';
 
   private scroller: Scroller = new Scroller();
@@ -64,9 +70,14 @@ export struct AgentChatTab {
       const model: ModelProfileItem | null = await prefs.getActiveModel();
       const mode: string = await prefs.getRunMode();
       if (model !== null) {
-        this.activeModelName = model.name;
+        this.activeModelName = model.modelName.trim() !== ''
+          ? `${model.name} · ${model.modelName}`
+          : `${model.name} (待选模型)`;
+      } else {
+        this.activeModelName = '未配置模型接口';
       }
-      this.runModeLabel = (mode === 'live' && model !== null && model.apiKey.trim() !== '')
+      const hasAuth: boolean = model !== null && (model.apiKey.trim() !== '' || isLocalApiEndpoint(model.baseUrl));
+      this.runModeLabel = (mode === 'live' && model !== null && model.baseUrl.trim() !== '' && model.modelName.trim() !== '' && hasAuth)
         ? '云端模式'
         : '离线模式';
       this.sessions = await ChatDao.listSessions();

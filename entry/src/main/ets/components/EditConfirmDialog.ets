@@ -1,7 +1,14 @@
 import { AppColors } from '../common/Constants';
 import { ThemePalette, getPalette } from '../common/ThemeManager';
 import { AuthType, HostItem, HostMode, createDefaultHost } from '../model/HostModel';
-import { ModelProfileItem, ProfileInfo } from '../model/AgentModel';
+import {
+  API_ENDPOINT_PRESETS,
+  EndpointPreset,
+  ModelFetchResult,
+  ModelProfileItem,
+  ProfileInfo
+} from '../model/AgentModel';
+import { AgentService } from '../services/AgentService';
 import { showToast } from '../common/Utils';
 
 @CustomDialog
@@ -548,7 +555,8 @@ export struct ModelProfileDialog {
     baseUrl: '',
     apiKey: '',
     modelName: '',
-    temperature: 0.3
+    temperature: 0.3,
+    cachedModels: []
   };
   onConfirm: (updated: ModelProfileItem) => void = () => {};
 
@@ -558,6 +566,10 @@ export struct ModelProfileDialog {
   @State draftApiKey: string = '';
   @State draftModelName: string = '';
   @State draftTemp: string = '0.3';
+  @State fetchedModels: string[] = [];
+  @State modelFilter: string = '';
+  @State isFetchingModels: boolean = false;
+  @State fetchStatus: string = '';
 
   aboutToAppear(): void {
     this.draftName = this.initialModel.name;
@@ -566,21 +578,96 @@ export struct ModelProfileDialog {
     this.draftApiKey = this.initialModel.apiKey;
     this.draftModelName = this.initialModel.modelName;
     this.draftTemp = `${this.initialModel.temperature}`;
+    if (this.initialModel.cachedModels !== undefined && this.initialModel.cachedModels.length > 0) {
+      const copy: string[] = [];
+      for (let i = 0; i < this.initialModel.cachedModels.length; i++) {
+        copy.push(this.initialModel.cachedModels[i]);
+      }
+      this.fetchedModels = copy;
+      this.fetchStatus = `已缓存 ${copy.length} 个模型，点击可切换`;
+    }
   }
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
   }
 
+  private filteredModels(): string[] {
+    const kw: string = this.modelFilter.trim().toLowerCase();
+    if (kw === '') {
+      return this.fetchedModels;
+    }
+    const hits: string[] = [];
+    for (let i = 0; i < this.fetchedModels.length; i++) {
+      if (this.fetchedModels[i].toLowerCase().includes(kw)) {
+        hits.push(this.fetchedModels[i]);
+      }
+    }
+    return hits;
+  }
+
+  private async fetchModels(): Promise<void> {
+    if (this.isFetchingModels) {
+      return;
+    }
+    this.isFetchingModels = true;
+    this.fetchStatus = '正在请求 /models 获取可用模型列表...';
+    const res: ModelFetchResult = await AgentService.fetchAvailableModels(this.draftBaseUrl, this.draftApiKey);
+    this.isFetchingModels = false;
+    if (res.ok) {
+      this.fetchedModels = res.models;
+      this.fetchStatus = `已获取 ${res.models.length} 个模型，点击下方选择`;
+      if (this.draftModelName.trim() === '' && res.models.length > 0) {
+        this.draftModelName = res.models[0];
+      }
+      showToast(`获取到 ${res.models.length} 个模型`);
+    } else {
+      this.fetchStatus = res.errorMessage;
+      showToast(res.errorMessage);
+    }
+  }
+
   build() {
     Column({ space: 10 }) {
-      Text(this.isCreate ? '新增自定义模型配置' : '编辑模型 API 配置')
+      Text(this.isCreate ? '添加模型接口配置' : '编辑模型接口配置')
         .fontSize(17)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.palette().textPrimary)
 
-      TextInput({ placeholder: '配置显示名称（如 OpenRouter Claude）', text: this.draftName })
-        .height(40)
+      // Quick endpoint fill (BaseURL only, no hardcoded stale model versions)
+      Scroll() {
+        Row({ space: 6 }) {
+          ForEach(API_ENDPOINT_PRESETS, (preset: EndpointPreset) => {
+            Text(preset.label)
+              .fontSize(11)
+              .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+              .borderRadius(10)
+              .backgroundColor(
+                this.draftBaseUrl.trim() === preset.baseUrl
+                  ? this.palette().primaryLight
+                  : this.palette().bgInput
+              )
+              .fontColor(
+                this.draftBaseUrl.trim() === preset.baseUrl
+                  ? this.palette().primary
+                  : this.palette().textSecondary
+              )
+              .onClick(() => {
+                this.draftProvider = preset.provider;
+                this.draftBaseUrl = preset.baseUrl;
+                if (this.draftName.trim() === '') {
+                  this.draftName = preset.label;
+                }
+              })
+          }, (preset: EndpointPreset) => preset.label)
+        }
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
+
+      TextInput({ placeholder: '配置名称（如 DeepSeek / 公司网关）', text: this.draftName })
+        .height(38)
         .fontColor(this.palette().textPrimary)
         .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
@@ -590,7 +677,7 @@ export struct ModelProfileDialog {
       Row({ space: 8 }) {
         TextInput({ placeholder: '服务商标识', text: this.draftProvider })
           .layoutWeight(2)
-          .height(40)
+          .height(38)
           .fontColor(this.palette().textPrimary)
           .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
@@ -599,7 +686,7 @@ export struct ModelProfileDialog {
           })
         TextInput({ placeholder: '温度 0.3', text: this.draftTemp })
           .layoutWeight(1)
-          .height(40)
+          .height(38)
           .fontColor(this.palette().textPrimary)
           .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
@@ -607,24 +694,16 @@ export struct ModelProfileDialog {
             this.draftTemp = val;
           })
       }
-      TextInput({ placeholder: 'Base URL (OpenAI 兼容)', text: this.draftBaseUrl })
-        .height(40)
+      TextInput({ placeholder: 'Base URL（OpenAI 兼容，如 https://api.deepseek.com/v1）', text: this.draftBaseUrl })
+        .height(38)
         .fontColor(this.palette().textPrimary)
         .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftBaseUrl = val;
         })
-      TextInput({ placeholder: '模型标识 (如 deepseek-chat)', text: this.draftModelName })
-        .height(40)
-        .fontColor(this.palette().textPrimary)
-        .placeholderColor(this.palette().textMuted)
-        .backgroundColor(this.palette().bgInput)
-        .onChange((val: string) => {
-          this.draftModelName = val;
-        })
-      TextInput({ placeholder: 'API Key（仅保存在本机）', text: this.draftApiKey })
-        .height(40)
+      TextInput({ placeholder: 'API Key（本地 Ollama 可留空）', text: this.draftApiKey })
+        .height(38)
         .type(InputType.Password)
         .fontColor(this.palette().textPrimary)
         .placeholderColor(this.palette().textMuted)
@@ -632,6 +711,81 @@ export struct ModelProfileDialog {
         .onChange((val: string) => {
           this.draftApiKey = val;
         })
+
+      Row({ space: 8 }) {
+        TextInput({ placeholder: '模型标识（点右侧拉取或手填）', text: this.draftModelName })
+          .layoutWeight(1)
+          .height(38)
+          .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
+          .backgroundColor(this.palette().bgInput)
+          .onChange((val: string) => {
+            this.draftModelName = val;
+          })
+        Button(this.isFetchingModels ? '拉取中' : '获取模型')
+          .height(38)
+          .fontSize(12)
+          .enabled(!this.isFetchingModels && this.draftBaseUrl.trim() !== '')
+          .backgroundColor(this.palette().primaryLight)
+          .fontColor(this.palette().primary)
+          .onClick(() => {
+            this.fetchModels();
+          })
+      }
+      .width('100%')
+
+      if (this.fetchStatus !== '') {
+        Text(this.fetchStatus)
+          .width('100%')
+          .fontSize(11)
+          .fontColor(this.fetchedModels.length > 0 ? AppColors.SUCCESS : this.palette().textSecondary)
+      }
+
+      if (this.fetchedModels.length > 0) {
+        if (this.fetchedModels.length > 6) {
+          TextInput({ placeholder: '过滤模型名...', text: this.modelFilter })
+            .height(34)
+            .fontSize(12)
+            .fontColor(this.palette().textPrimary)
+            .placeholderColor(this.palette().textMuted)
+            .backgroundColor(this.palette().bgInput)
+            .onChange((val: string) => {
+              this.modelFilter = val;
+            })
+        }
+
+        Scroll() {
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(this.filteredModels(), (mId: string) => {
+              Text(mId)
+                .fontSize(11)
+                .fontFamily('monospace')
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .margin({ right: 6, bottom: 6 })
+                .borderRadius(8)
+                .backgroundColor(
+                  this.draftModelName.trim() === mId
+                    ? this.palette().primary
+                    : this.palette().bgInput
+                )
+                .fontColor(
+                  this.draftModelName.trim() === mId
+                    ? Color.White
+                    : this.palette().textPrimary
+                )
+                .onClick(() => {
+                  this.draftModelName = mId;
+                  if (this.draftName.trim() === '') {
+                    this.draftName = mId;
+                  }
+                })
+            }, (mId: string) => mId)
+          }
+          .width('100%')
+        }
+        .constraintSize({ maxHeight: 140 })
+        .width('100%')
+      }
 
       Row({ space: 10 }) {
         Button('取消')
@@ -647,7 +801,7 @@ export struct ModelProfileDialog {
           .height(40)
           .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
-          .enabled(this.draftName.trim() !== '' && this.draftBaseUrl.trim() !== '' && this.draftModelName.trim() !== '')
+          .enabled(this.draftName.trim() !== '' && this.draftBaseUrl.trim() !== '')
           .onClick(() => {
             const parsedTemp: number = parseFloat(this.draftTemp.trim());
             const safeTemp: number = isNaN(parsedTemp) || parsedTemp < 0 || parsedTemp > 2 ? 0.3 : parsedTemp;
@@ -655,11 +809,12 @@ export struct ModelProfileDialog {
             this.onConfirm({
               id: finalId,
               name: this.draftName.trim(),
-              provider: this.draftProvider.trim() === '' ? 'Custom' : this.draftProvider.trim(),
+              provider: this.draftProvider.trim() === '' ? 'OpenAI Compatible' : this.draftProvider.trim(),
               baseUrl: this.draftBaseUrl.trim(),
               apiKey: this.draftApiKey.trim(),
               modelName: this.draftModelName.trim(),
-              temperature: safeTemp
+              temperature: safeTemp,
+              cachedModels: this.fetchedModels
             });
             this.controller?.close();
           })
