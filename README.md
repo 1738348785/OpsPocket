@@ -38,9 +38,16 @@
 ## 仓库目录
 
 ```text
-OpsPocket/
-├── harmony-app/        # HarmonyOS Stage 模型 (API 12+) ArkTS 工程，在 DevEco Studio 中打开此目录
-├── ssh-bridge/         # 轻量 Python (aiohttp + paramiko) WebSocket-SSH & SFTP 网关
+OpsPocket/                  # HarmonyOS Stage 模型工程根目录（直接在 DevEco Studio 26.0 中打开此目录）
+├── AppScope/               # 应用全局配置与图标资源
+├── entry/                  # 主模块（ArkTS/ArkUI 源码、资源、local test & ohosTest）
+├── hvigor/                 # Hvigor 构建配置（modelVersion: 26.0.0）
+├── ssh-bridge/             # 轻量 Python (aiohttp + paramiko) WebSocket-SSH & SFTP 网关
+├── build-profile.json5     # 工程级构建配置（targetSdkVersion: 26.0.0, compatibleSdkVersion: 5.0.0(12)）
+├── code-linter.json5       # DevEco Studio 26.0 代码检查规则
+├── hvigorfile.ts           # 工程级 Hvigor 构建脚本
+├── oh-package.json5        # 工程级包配置与测试依赖
+├── oh-package-lock.json5   # 依赖锁文件
 ├── README.md
 └── LICENSE
 ```
@@ -48,7 +55,7 @@ OpsPocket/
 ## 快速开始
 
 ### 1. 运行鸿蒙客户端
-1. 将 `harmony-app/` 目录在 **DevEco Studio（API 12 / HarmonyOS 5.0.0+）** 中打开并等待同步完成。
+1. 直接将仓库根目录 `OpsPocket/` 在 **DevEco Studio 26.0+（SDK 26.0.0，兼容 HarmonyOS 5.0.0 / API 12+）** 中打开并等待同步完成。
 2. 推荐使用 **HarmonyOS 模拟器（Emulator）或真机** 运行（完整支持 `RdbStore`、`Preferences`、`TCPSocket`、`http`）。
 3. 首次启动会自动注入预置沙箱主机、运维宏命令与排错样本，无需任何配置即可体验完整终端、SFTP、AI 诊断与持久化功能。
 

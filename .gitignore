@@ -1,12 +1,17 @@
-# DevEco Studio & HarmonyOS
-.hvigor/
-.idea/
-oh_modules/
-entry/oh_modules/
-build/
-entry/build/
-.cxx/
-local.properties
+# DevEco Studio 26.0 & HarmonyOS
+/node_modules
+/oh_modules
+/local.properties
+/.idea
+**/build
+/.hvigor
+.cxx
+/.clangd
+/.clang-format
+/.clang-tidy
+**/.test
+/.appanalyzer
+/.preview
 *.hap
 *.app
 *.hsp
