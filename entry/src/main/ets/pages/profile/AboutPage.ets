@@ -1,26 +1,15 @@
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { AppColors } from '../../common/Constants';
+import { AppColors, ProjectMeta } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, openExternalUrl, showToast } from '../../common/Utils';
 import { PrefsHelper } from '../../database/PrefsHelper';
-import { ProfileInfo } from '../../model/AgentModel';
-import { ProfileEditDialog } from '../../components/EditConfirmDialog';
 
 @Entry
 @Component
 struct AboutPage {
   @StorageProp('darkMode') isDark: boolean = false;
-  @State profile: ProfileInfo = {
-    name: 'OpsPocket',
-    role: 'HarmonyOS / Linux 全栈运维',
-    githubUser: '1738348785',
-    githubUrl: 'https://github.com/1738348785',
-    repoUrl: 'https://github.com/1738348785/OpsPocket'
-  };
   @State simulateError: boolean = false;
-
-  private profileDialog: CustomDialogController | null = null;
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
@@ -36,27 +25,10 @@ struct AboutPage {
 
   private async loadAboutData(): Promise<void> {
     try {
-      const prefs: PrefsHelper = PrefsHelper.getInstance();
-      this.profile = await prefs.getProfileInfo();
-      this.simulateError = await prefs.getSimulateLoadError();
+      this.simulateError = await PrefsHelper.getInstance().getSimulateLoadError();
     } catch (_err) {
       // Keep default state if storage is unavailable
     }
-  }
-
-  private openProfileEditor(): void {
-    this.profileDialog = new CustomDialogController({
-      builder: ProfileEditDialog({
-        initialProfile: this.profile,
-        onConfirm: async (updated: ProfileInfo) => {
-          await PrefsHelper.getInstance().saveProfileInfo(updated);
-          this.profile = updated;
-          showToast('作者与仓库信息已更新');
-        }
-      }),
-      autoCancel: true
-    });
-    this.profileDialog.open();
   }
 
   private openUrl(url: string): void {
@@ -108,7 +80,7 @@ struct AboutPage {
               .backgroundColor(AppColors.BG_TERMINAL)
               .borderRadius(16)
 
-            Text('OpsPocket')
+            Text(ProjectMeta.APP_NAME)
               .fontSize(20)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.palette().textPrimary)
@@ -126,33 +98,17 @@ struct AboutPage {
           .padding({ top: 20, bottom: 12, left: 16, right: 16 })
           .alignItems(HorizontalAlign.Center)
 
-          // Author & open-source repository card
+          // Fixed open-source repository & author card
           Column({ space: 0 }) {
-            Row({ space: 12 }) {
-              Column({ space: 3 }) {
-                Text(this.profile.name)
-                  .fontSize(16)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(this.palette().textPrimary)
-                Text(this.profile.role)
-                  .fontSize(12)
-                  .fontColor(this.palette().textSecondary)
-                Text(`@${this.profile.githubUser}`)
-                  .fontSize(12)
-                  .fontFamily('monospace')
-                  .fontColor(this.palette().primary)
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-
-              Button('编辑')
-                .height(30)
-                .fontSize(12)
-                .backgroundColor(this.palette().bgInput)
+            Row({ space: 10 }) {
+              Text('开发者')
+                .fontSize(14)
                 .fontColor(this.palette().textPrimary)
-                .onClick(() => {
-                  this.openProfileEditor();
-                })
+              Blank()
+              Text(`@${ProjectMeta.GITHUB_USER}`)
+                .fontSize(13)
+                .fontFamily('monospace')
+                .fontColor(this.palette().textSecondary)
             }
             .width('100%')
             .padding({ left: 16, right: 16, top: 14, bottom: 14 })
@@ -164,7 +120,7 @@ struct AboutPage {
                 .fontSize(14)
                 .fontColor(this.palette().textPrimary)
               Blank()
-              Text(`@${this.profile.githubUser}  ›`)
+              Text(`@${ProjectMeta.GITHUB_USER}  ›`)
                 .fontSize(13)
                 .fontColor(this.palette().textMuted)
                 .maxLines(1)
@@ -173,7 +129,7 @@ struct AboutPage {
             .width('100%')
             .padding({ left: 16, right: 16, top: 14, bottom: 14 })
             .onClick(() => {
-              this.openUrl(this.profile.githubUrl);
+              this.openUrl(ProjectMeta.GITHUB_URL);
             })
 
             Divider().color(this.palette().border).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -190,7 +146,7 @@ struct AboutPage {
             .width('100%')
             .padding({ left: 16, right: 16, top: 14, bottom: 14 })
             .onClick(() => {
-              this.openUrl(this.profile.repoUrl);
+              this.openUrl(ProjectMeta.REPO_URL);
             })
 
             Divider().color(this.palette().border).strokeWidth(0.5).margin({ left: 16, right: 16 })
@@ -199,7 +155,7 @@ struct AboutPage {
               Text('复制仓库地址')
                 .fontSize(14)
                 .fontColor(this.palette().textPrimary)
-              Text(this.profile.repoUrl)
+              Text(ProjectMeta.REPO_URL)
                 .layoutWeight(1)
                 .textAlign(TextAlign.End)
                 .fontSize(11)
@@ -211,7 +167,7 @@ struct AboutPage {
             .width('100%')
             .padding({ left: 16, right: 16, top: 14, bottom: 14 })
             .onClick(() => {
-              copyToClipboard(this.profile.repoUrl, '开源仓库地址已复制');
+              copyToClipboard(ProjectMeta.REPO_URL, '开源仓库地址已复制');
             })
           }
           .width('100%')

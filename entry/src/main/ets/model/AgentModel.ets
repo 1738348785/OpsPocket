@@ -54,9 +54,6 @@ export const API_ENDPOINT_PRESETS: EndpointPreset[] = [
 export interface ProfileInfo {
   name: string;
   role: string;
-  githubUser: string;
-  githubUrl: string;
-  repoUrl: string;
 }
 
 export interface ModelFetchResult {
@@ -171,9 +168,6 @@ export function cloneModelProfile(src: ModelProfileItem): ModelProfileItem {
 export function cloneProfileInfo(src: ProfileInfo): ProfileInfo {
   return {
     name: src.name,
-    role: src.role,
-    githubUser: src.githubUser,
-    githubUrl: src.githubUrl,
-    repoUrl: src.repoUrl
+    role: src.role
   };
 }

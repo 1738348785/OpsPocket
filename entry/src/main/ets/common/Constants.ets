@@ -33,6 +33,13 @@ export class Routes {
   static readonly ABOUT: string = 'pages/profile/AboutPage';
 }
 
+export class ProjectMeta {
+  static readonly APP_NAME: string = 'OpsPocket';
+  static readonly GITHUB_USER: string = '1738348785';
+  static readonly GITHUB_URL: string = 'https://github.com/1738348785';
+  static readonly REPO_URL: string = 'https://github.com/1738348785/OpsPocket';
+}
+
 export interface TerminalRouteParams {
   hostId?: number;
   initialCommand?: string;

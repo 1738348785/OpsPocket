@@ -21,10 +21,7 @@ export struct ProfileTab {
 
   @State profile: ProfileInfo = {
     name: 'OpsPocket',
-    role: 'HarmonyOS / Linux 全栈运维',
-    githubUser: '1738348785',
-    githubUrl: 'https://github.com/1738348785',
-    repoUrl: 'https://github.com/1738348785/OpsPocket'
+    role: 'HarmonyOS / Linux 全栈运维'
   };
   @State hostCount: number = 0;
   @State snippetCount: number = 0;

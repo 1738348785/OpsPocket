@@ -435,25 +435,16 @@ export struct ProfileEditDialog {
   controller?: CustomDialogController;
   initialProfile: ProfileInfo = {
     name: '',
-    role: '',
-    githubUser: '',
-    githubUrl: '',
-    repoUrl: ''
+    role: ''
   };
   onConfirm: (updated: ProfileInfo) => void = () => {};
 
   @State draftName: string = '';
   @State draftRole: string = '';
-  @State draftGithubUser: string = '';
-  @State draftGithubUrl: string = '';
-  @State draftRepoUrl: string = '';
 
   aboutToAppear(): void {
     this.draftName = this.initialProfile.name;
     this.draftRole = this.initialProfile.role;
-    this.draftGithubUser = this.initialProfile.githubUser;
-    this.draftGithubUrl = this.initialProfile.githubUrl;
-    this.draftRepoUrl = this.initialProfile.repoUrl;
   }
 
   private palette(): ThemePalette {
@@ -461,13 +452,13 @@ export struct ProfileEditDialog {
   }
 
   build() {
-    Column({ space: 10 }) {
-      Text('编辑开发者 GitHub 名片')
+    Column({ space: 12 }) {
+      Text('编辑个人资料')
         .fontSize(17)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.palette().textPrimary)
 
-      TextInput({ placeholder: '昵称 / 姓名', text: this.draftName })
+      TextInput({ placeholder: '昵称 / 名称', text: this.draftName })
         .height(40)
         .fontColor(this.palette().textPrimary)
         .placeholderColor(this.palette().textMuted)
@@ -475,37 +466,13 @@ export struct ProfileEditDialog {
         .onChange((val: string) => {
           this.draftName = val;
         })
-      TextInput({ placeholder: '技术方向 / 签名', text: this.draftRole })
+      TextInput({ placeholder: '技术方向 / 个人签名', text: this.draftRole })
         .height(40)
         .fontColor(this.palette().textPrimary)
         .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftRole = val;
-        })
-      TextInput({ placeholder: 'GitHub 用户名', text: this.draftGithubUser })
-        .height(40)
-        .fontColor(this.palette().textPrimary)
-        .placeholderColor(this.palette().textMuted)
-        .backgroundColor(this.palette().bgInput)
-        .onChange((val: string) => {
-          this.draftGithubUser = val;
-        })
-      TextInput({ placeholder: 'GitHub 主页 URL', text: this.draftGithubUrl })
-        .height(40)
-        .fontColor(this.palette().textPrimary)
-        .placeholderColor(this.palette().textMuted)
-        .backgroundColor(this.palette().bgInput)
-        .onChange((val: string) => {
-          this.draftGithubUrl = val;
-        })
-      TextInput({ placeholder: '开源仓库 URL', text: this.draftRepoUrl })
-        .height(40)
-        .fontColor(this.palette().textPrimary)
-        .placeholderColor(this.palette().textMuted)
-        .backgroundColor(this.palette().bgInput)
-        .onChange((val: string) => {
-          this.draftRepoUrl = val;
         })
 
       Row({ space: 10 }) {
@@ -526,10 +493,7 @@ export struct ProfileEditDialog {
           .onClick(() => {
             this.onConfirm({
               name: this.draftName.trim(),
-              role: this.draftRole.trim(),
-              githubUser: this.draftGithubUser.trim(),
-              githubUrl: this.draftGithubUrl.trim(),
-              repoUrl: this.draftRepoUrl.trim()
+              role: this.draftRole.trim()
             });
             this.controller?.close();
           })
