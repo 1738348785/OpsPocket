@@ -79,6 +79,7 @@ export struct HostEditDialog {
         TextInput({ placeholder: '节点名称（如 aliyun-ecs）', text: this.draftName })
           .height(40)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.draftName = val;
@@ -89,6 +90,7 @@ export struct HostEditDialog {
             .layoutWeight(3)
             .height(40)
             .fontColor(this.palette().textPrimary)
+            .placeholderColor(this.palette().textMuted)
             .backgroundColor(this.palette().bgInput)
             .onChange((val: string) => {
               this.draftHost = val;
@@ -98,6 +100,7 @@ export struct HostEditDialog {
             .height(40)
             .type(InputType.Number)
             .fontColor(this.palette().textPrimary)
+            .placeholderColor(this.palette().textMuted)
             .backgroundColor(this.palette().bgInput)
             .onChange((val: string) => {
               this.draftPort = val;
@@ -107,6 +110,7 @@ export struct HostEditDialog {
         TextInput({ placeholder: '用户名', text: this.draftUser })
           .height(40)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.draftUser = val;
@@ -140,6 +144,7 @@ export struct HostEditDialog {
               .fontSize(11)
               .fontFamily('monospace')
               .fontColor(this.palette().textPrimary)
+              .placeholderColor(this.palette().textMuted)
               .backgroundColor(this.palette().bgInput)
               .onChange((val: string) => {
                 this.draftPrivateKey = val;
@@ -148,6 +153,7 @@ export struct HostEditDialog {
               .height(38)
               .type(InputType.Password)
               .fontColor(this.palette().textPrimary)
+              .placeholderColor(this.palette().textMuted)
               .backgroundColor(this.palette().bgInput)
               .onChange((val: string) => {
                 this.draftPass = val;
@@ -157,6 +163,7 @@ export struct HostEditDialog {
               .height(40)
               .type(InputType.Password)
               .fontColor(this.palette().textPrimary)
+              .placeholderColor(this.palette().textMuted)
               .backgroundColor(this.palette().bgInput)
               .onChange((val: string) => {
                 this.draftPass = val;
@@ -182,6 +189,7 @@ export struct HostEditDialog {
         TextInput({ placeholder: '用途备注', text: this.draftRemark })
           .height(40)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.draftRemark = val;
@@ -276,6 +284,7 @@ export struct TextFileEditDialog {
         .fontFamily('monospace')
         .backgroundColor(AppColors.BG_TERMINAL)
         .fontColor(AppColors.TEXT_TERMINAL)
+        .placeholderColor(AppColors.TEXT_MUTED)
         .borderRadius(10)
         .onChange((val: string) => {
           this.draftContent = val;
@@ -368,6 +377,7 @@ export struct QuickNoteDialog {
       TextInput({ placeholder: '核心命令', text: this.draftCommand })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftCommand = val;
@@ -376,6 +386,7 @@ export struct QuickNoteDialog {
       TextArea({ placeholder: '复盘说明 / 根因备注', text: this.draftNote })
         .height(100)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftNote = val;
@@ -452,6 +463,7 @@ export struct ProfileEditDialog {
       TextInput({ placeholder: '昵称 / 姓名', text: this.draftName })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftName = val;
@@ -459,6 +471,7 @@ export struct ProfileEditDialog {
       TextInput({ placeholder: '技术方向 / 签名', text: this.draftRole })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftRole = val;
@@ -466,6 +479,7 @@ export struct ProfileEditDialog {
       TextInput({ placeholder: 'GitHub 用户名', text: this.draftGithubUser })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftGithubUser = val;
@@ -473,6 +487,7 @@ export struct ProfileEditDialog {
       TextInput({ placeholder: 'GitHub 主页 URL', text: this.draftGithubUrl })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftGithubUrl = val;
@@ -480,6 +495,7 @@ export struct ProfileEditDialog {
       TextInput({ placeholder: '开源仓库 URL', text: this.draftRepoUrl })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftRepoUrl = val;
@@ -566,6 +582,7 @@ export struct ModelProfileDialog {
       TextInput({ placeholder: '配置显示名称（如 OpenRouter Claude）', text: this.draftName })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftName = val;
@@ -575,6 +592,7 @@ export struct ModelProfileDialog {
           .layoutWeight(2)
           .height(40)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.draftProvider = val;
@@ -583,6 +601,7 @@ export struct ModelProfileDialog {
           .layoutWeight(1)
           .height(40)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.draftTemp = val;
@@ -591,6 +610,7 @@ export struct ModelProfileDialog {
       TextInput({ placeholder: 'Base URL (OpenAI 兼容)', text: this.draftBaseUrl })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftBaseUrl = val;
@@ -598,6 +618,7 @@ export struct ModelProfileDialog {
       TextInput({ placeholder: '模型标识 (如 deepseek-chat)', text: this.draftModelName })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftModelName = val;
@@ -606,6 +627,7 @@ export struct ModelProfileDialog {
         .height(40)
         .type(InputType.Password)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftApiKey = val;
@@ -729,6 +751,7 @@ export struct MkdirDialog {
       TextInput({ placeholder: '输入目录名称（如 logs_backup）', text: this.draftDir })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftDir = val;
@@ -782,6 +805,7 @@ export struct NewFileDialog {
       TextInput({ placeholder: '输入文件名（如 .env 或 app.conf）', text: this.draftName })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftName = val;
@@ -840,6 +864,7 @@ export struct RenamePathDialog {
       TextInput({ placeholder: '输入新名称', text: this.draftName })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftName = val;
@@ -910,6 +935,7 @@ export struct ChmodPathDialog {
         .height(40)
         .type(InputType.Number)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgInput)
         .onChange((val: string) => {
           this.draftMode = val;
@@ -937,6 +963,66 @@ export struct ChmodPathDialog {
     }
     .width('100%')
     .constraintSize({ maxWidth: 480 })
+    .padding(18)
+    .backgroundColor(this.palette().bgCard)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct ImportBackupDialog {
+  @StorageProp('darkMode') isDark: boolean = false;
+  controller?: CustomDialogController;
+  onConfirm: (rawJson: string) => void = () => {};
+  @State draftJson: string = '';
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      Text('导入 JSON 备份恢复')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.palette().textPrimary)
+      Text('粘贴导出的 OpsPocket JSON，将按名称去重后追加至本地 RdbStore（已脱敏的密码/私钥置空）。')
+        .fontSize(12)
+        .fontColor(this.palette().textSecondary)
+      TextArea({ placeholder: '在此粘贴 {"app": "OpsPocket", ...} 备份 JSON', text: this.draftJson })
+        .height(220)
+        .fontSize(11)
+        .fontFamily('monospace')
+        .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
+        .backgroundColor(this.palette().bgInput)
+        .borderRadius(10)
+        .onChange((val: string) => {
+          this.draftJson = val;
+        })
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textSecondary)
+          .onClick(() => {
+            this.controller?.close();
+          })
+        Button('开始导入')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(this.palette().primary)
+          .fontColor(Color.White)
+          .enabled(this.draftJson.trim().startsWith('{'))
+          .onClick(() => {
+            this.onConfirm(this.draftJson.trim());
+            this.controller?.close();
+          })
+      }
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 640 })
     .padding(18)
     .backgroundColor(this.palette().bgCard)
     .borderRadius(16)

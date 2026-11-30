@@ -93,6 +93,34 @@ interface ExportSummary {
   snippetsAndBugs: ExportSnippetEntry[];
 }
 
+interface ImportHostEntry {
+  name?: string;
+  mode?: string;
+  host?: string;
+  port?: number;
+  username?: string;
+  authType?: string;
+  password?: string;
+  privateKey?: string;
+  groupName?: string;
+  remark?: string;
+}
+
+interface ImportSnippetEntry {
+  kind?: string;
+  title?: string;
+  category?: string;
+  commandText?: string;
+  note?: string;
+  status?: string;
+}
+
+interface ImportBackupPayload {
+  app?: string;
+  hosts?: ImportHostEntry[];
+  snippetsAndBugs?: ImportSnippetEntry[];
+}
+
 export class RdbHelper {
   private static instance: RdbHelper | null = null;
   private store: relationalStore.RdbStore | null = null;
@@ -225,6 +253,145 @@ export class RdbHelper {
     };
     const summary: string = JSON.stringify(payload, null, 2);
     return summary;
+  }
+
+  async importFromJson(rawJson: string): Promise<string> {
+    let parsed: ImportBackupPayload;
+    try {
+      parsed = JSON.parse(rawJson) as ImportBackupPayload;
+    } catch (_err) {
+      throw new Error('JSON 解析失败，请检查粘贴内容格式');
+    }
+    if (parsed === null || typeof parsed !== 'object') {
+      throw new Error('备份内容必须为 JSON 对象');
+    }
+    const hasHostsArray: boolean = parsed.hosts !== undefined && Array.isArray(parsed.hosts);
+    const hasSnippetsArray: boolean = parsed.snippetsAndBugs !== undefined && Array.isArray(parsed.snippetsAndBugs);
+    if (!hasHostsArray && !hasSnippetsArray) {
+      throw new Error('无效备份：未找到 hosts 或 snippetsAndBugs 数组');
+    }
+
+    const store: relationalStore.RdbStore = this.getStore();
+    const existingHostKeys: Set<string> = new Set<string>();
+    const rsHosts: relationalStore.ResultSet = await store.querySql('SELECT name, host, port FROM host_item');
+    try {
+      while (rsHosts.goToNextRow()) {
+        const hName: string = rsHosts.getString(rsHosts.getColumnIndex('name'));
+        const hAddr: string = rsHosts.getString(rsHosts.getColumnIndex('host'));
+        const hPort: number = rsHosts.getLong(rsHosts.getColumnIndex('port'));
+        existingHostKeys.add(`${hName}|${hAddr}|${hPort}`);
+      }
+    } finally {
+      rsHosts.close();
+    }
+
+    const existingSnippetKeys: Set<string> = new Set<string>();
+    const rsSnip: relationalStore.ResultSet = await store.querySql('SELECT kind, title FROM snippet_bug_item');
+    try {
+      while (rsSnip.goToNextRow()) {
+        const sKind: string = rsSnip.getString(rsSnip.getColumnIndex('kind'));
+        const sTitle: string = rsSnip.getString(rsSnip.getColumnIndex('title'));
+        existingSnippetKeys.add(`${sKind}|${sTitle}`);
+      }
+    } finally {
+      rsSnip.close();
+    }
+
+    let addedHosts: number = 0;
+    let addedSnippets: number = 0;
+    let skipped: number = 0;
+    const now: number = Date.now();
+
+    if (hasHostsArray && parsed.hosts !== undefined) {
+      for (let i = 0; i < parsed.hosts.length; i++) {
+        const item: ImportHostEntry = parsed.hosts[i];
+        const name: string = typeof item.name === 'string' ? item.name.trim() : '';
+        const hostAddr: string = typeof item.host === 'string' ? item.host.trim() : '';
+        if (name === '' || hostAddr === '') {
+          skipped += 1;
+          continue;
+        }
+        const rawPort: number = typeof item.port === 'number' ? Math.floor(item.port) : 22;
+        const port: number = rawPort > 0 && rawPort <= 65535 ? rawPort : 22;
+        const dedupKey: string = `${name}|${hostAddr}|${port}`;
+        if (existingHostKeys.has(dedupKey)) {
+          skipped += 1;
+          continue;
+        }
+        existingHostKeys.add(dedupKey);
+
+        const mode: string = item.mode === 'sandbox' ? 'sandbox' : 'ssh';
+        const authType: string = item.authType === 'key' ? 'key' : 'password';
+        const rawPwd: string = typeof item.password === 'string' ? item.password : '';
+        const password: string = rawPwd === '***MASKED***' ? '' : rawPwd;
+        const rawKey: string = typeof item.privateKey === 'string' ? item.privateKey : '';
+        const privateKey: string = rawKey === '***PRIVATE_KEY_MASKED***' ? '' : rawKey;
+        const username: string = typeof item.username === 'string' && item.username.trim() !== ''
+          ? item.username.trim()
+          : 'root';
+        const groupName: string = typeof item.groupName === 'string' && item.groupName.trim() !== ''
+          ? item.groupName.trim()
+          : (mode === 'sandbox' ? '仿真沙箱' : '云服务器');
+        const remark: string = typeof item.remark === 'string' ? item.remark : '';
+
+        const bucket: relationalStore.ValuesBucket = {
+          'name': name,
+          'mode': mode,
+          'host': hostAddr,
+          'port': port,
+          'username': username,
+          'password': password,
+          'auth_type': authType,
+          'private_key': privateKey,
+          'group_name': groupName,
+          'remark': remark,
+          'is_pinned': 0,
+          'updated_at': now
+        };
+        await store.insert('host_item', bucket);
+        addedHosts += 1;
+      }
+    }
+
+    if (hasSnippetsArray && parsed.snippetsAndBugs !== undefined) {
+      for (let i = 0; i < parsed.snippetsAndBugs.length; i++) {
+        const snip: ImportSnippetEntry = parsed.snippetsAndBugs[i];
+        const title: string = typeof snip.title === 'string' ? snip.title.trim() : '';
+        const commandText: string = typeof snip.commandText === 'string' ? snip.commandText.trim() : '';
+        if (title === '' || commandText === '') {
+          skipped += 1;
+          continue;
+        }
+        const kind: string = snip.kind === 'bug' ? 'bug' : 'macro';
+        const dedupKey: string = `${kind}|${title}`;
+        if (existingSnippetKeys.has(dedupKey)) {
+          skipped += 1;
+          continue;
+        }
+        existingSnippetKeys.add(dedupKey);
+
+        const category: string = typeof snip.category === 'string' && snip.category.trim() !== ''
+          ? snip.category.trim()
+          : 'Linux';
+        const note: string = typeof snip.note === 'string' ? snip.note : '';
+        const status: string = kind === 'bug' && snip.status === 'open' ? 'open' : 'resolved';
+
+        const bucket: relationalStore.ValuesBucket = {
+          'kind': kind,
+          'title': title,
+          'category': category,
+          'command_text': commandText,
+          'note': note,
+          'status': status,
+          'is_favorite': 0,
+          'updated_at': now
+        };
+        await store.insert('snippet_bug_item', bucket);
+        addedSnippets += 1;
+      }
+    }
+
+    return `导入完成：新增主机 ${addedHosts} 台、指令/排错 ${addedSnippets} 条（跳过重复 ${skipped} 条）`;
   }
 
   private async countTable(store: relationalStore.RdbStore, table: string): Promise<number> {

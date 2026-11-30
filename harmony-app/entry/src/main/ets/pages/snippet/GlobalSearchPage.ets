@@ -110,6 +110,7 @@ struct GlobalSearchPage {
           .layoutWeight(1)
           .height(38)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.keyword = val;

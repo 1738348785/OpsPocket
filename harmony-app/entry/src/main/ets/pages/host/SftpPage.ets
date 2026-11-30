@@ -37,6 +37,7 @@ struct SftpPage {
   @State currentPath: string = '/var/log';
   @State files: RemoteFileItem[] = [];
   @State filterText: string = '';
+  @State sortMode: string = 'name';
   @State isLoading: boolean = true;
   @State isRefreshing: boolean = false;
   @State hasError: boolean = false;
@@ -124,15 +125,27 @@ struct SftpPage {
 
   private getFilteredFiles(): RemoteFileItem[] {
     const kw: string = this.filterText.trim().toLowerCase();
-    if (kw === '') {
-      return this.files;
-    }
     const res: RemoteFileItem[] = [];
     for (let i = 0; i < this.files.length; i++) {
-      if (this.files[i].name.toLowerCase().includes(kw)) {
+      if (kw === '' || this.files[i].name.toLowerCase().includes(kw)) {
         res.push(this.files[i]);
       }
     }
+    res.sort((a: RemoteFileItem, b: RemoteFileItem) => {
+      if (a.isDir !== b.isDir) {
+        return a.isDir ? -1 : 1;
+      }
+      if (this.sortMode === 'size') {
+        if (b.size !== a.size) {
+          return b.size - a.size;
+        }
+      } else if (this.sortMode === 'time') {
+        if (b.modifiedAt !== a.modifiedAt) {
+          return b.modifiedAt - a.modifiedAt;
+        }
+      }
+      return a.name.localeCompare(b.name);
+    });
     return res;
   }
 
@@ -364,10 +377,33 @@ struct SftpPage {
         TextInput({ placeholder: '过滤当前目录文件名...', text: this.filterText })
           .height(38)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgCard)
           .onChange((val: string) => {
             this.filterText = val;
           })
+
+        Row({ space: 6 }) {
+          Text('排序：')
+            .fontSize(11)
+            .fontColor(this.palette().textMuted)
+          ForEach(['name', 'size', 'time'], (modeKey: string) => {
+            Text(modeKey === 'name' ? '按名称' : (modeKey === 'size' ? '按大小' : '按时间'))
+              .fontSize(11)
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .borderRadius(12)
+              .backgroundColor(this.sortMode === modeKey ? this.palette().primary : this.palette().bgCard)
+              .fontColor(this.sortMode === modeKey ? Color.White : this.palette().textSecondary)
+              .onClick(() => {
+                this.sortMode = modeKey;
+              })
+          }, (modeKey: string) => modeKey)
+          Blank()
+          Text(`${this.getFilteredFiles().length} 项`)
+            .fontSize(11)
+            .fontColor(this.palette().textMuted)
+        }
+        .width('100%')
       }
       .padding({ left: 14, right: 14, top: 10, bottom: 8 })
 

@@ -272,6 +272,7 @@ struct NetProbePage {
               TextInput({ placeholder: '目标 IP 或域名', text: this.targetHost })
                 .height(42)
                 .fontColor(this.palette().textPrimary)
+                .placeholderColor(this.palette().textMuted)
                 .backgroundColor(this.palette().bgInput)
                 .onChange((val: string) => {
                   this.targetHost = val;
@@ -281,6 +282,7 @@ struct NetProbePage {
                 .height(42)
                 .type(InputType.Number)
                 .fontColor(this.palette().textPrimary)
+                .placeholderColor(this.palette().textMuted)
                 .backgroundColor(this.palette().bgInput)
                 .onChange((val: string) => {
                   this.targetPort = val;
@@ -329,6 +331,7 @@ struct NetProbePage {
               TextInput({ placeholder: '完整 URL（如 https://www.baidu.com）', text: this.targetUrl })
                 .height(42)
                 .fontColor(this.palette().textPrimary)
+                .placeholderColor(this.palette().textMuted)
                 .backgroundColor(this.palette().bgInput)
                 .onChange((val: string) => {
                   this.targetUrl = val;

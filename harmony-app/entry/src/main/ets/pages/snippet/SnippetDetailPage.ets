@@ -184,6 +184,7 @@ struct SnippetDetailPage {
               TextInput({ placeholder: '标题（必填，例如：排查 8080 端口占用）', text: this.titleInput })
                 .height(42)
                 .fontColor(this.palette().textPrimary)
+                .placeholderColor(this.palette().textMuted)
                 .backgroundColor(this.palette().bgInput)
                 .onChange((val: string) => {
                   this.titleInput = val;
@@ -208,6 +209,7 @@ struct SnippetDetailPage {
                 .fontFamily('monospace')
                 .fontSize(13)
                 .fontColor(this.palette().textPrimary)
+                .placeholderColor(this.palette().textMuted)
                 .backgroundColor(this.palette().bgInput)
                 .onChange((val: string) => {
                   this.commandInput = val;
@@ -217,6 +219,7 @@ struct SnippetDetailPage {
                 .height(100)
                 .fontSize(13)
                 .fontColor(this.palette().textPrimary)
+                .placeholderColor(this.palette().textMuted)
                 .backgroundColor(this.palette().bgInput)
                 .onChange((val: string) => {
                   this.noteInput = val;

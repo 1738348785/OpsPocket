@@ -67,6 +67,12 @@ interface SftpSimpleResponse {
   error?: string;
 }
 
+interface BridgeHealthResponse {
+  ok?: boolean;
+  service?: string;
+  error?: string;
+}
+
 export class WsSshTransport implements ITerminalTransport {
   private ws: webSocket.WebSocket | null = null;
   private connected: boolean = false;
@@ -204,8 +210,7 @@ export class WsSshTransport implements ITerminalTransport {
     return '~';
   }
 
-  private async getHttpBridgeBase(): Promise<string> {
-    const wsBase: string = await PrefsHelper.getInstance().getBridgeUrl();
+  private static toHttpBridgeBase(wsBase: string): string {
     let httpBase: string = wsBase.trim();
     if (httpBase.startsWith('wss://')) {
       httpBase = `https://${httpBase.substring(6)}`;
@@ -213,6 +218,58 @@ export class WsSshTransport implements ITerminalTransport {
       httpBase = `http://${httpBase.substring(5)}`;
     }
     return httpBase.endsWith('/') ? httpBase.substring(0, httpBase.length - 1) : httpBase;
+  }
+
+  static async testBridgeHealth(customUrl?: string, customToken?: string): Promise<string> {
+    const prefs: PrefsHelper = PrefsHelper.getInstance();
+    const rawUrl: string = customUrl !== undefined ? customUrl.trim() : (await prefs.getBridgeUrl()).trim();
+    const token: string = customToken !== undefined ? customToken.trim() : (await prefs.getBridgeToken()).trim();
+    if (rawUrl === '') {
+      return '请先填写 ssh-bridge 网关地址（如 ws://10.0.2.2:8765）';
+    }
+    const httpBase: string = WsSshTransport.toHttpBridgeBase(rawUrl);
+    const startMs: number = Date.now();
+    const headers: Record<string, string> = {
+      'X-Bridge-Token': token
+    };
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await req.request(`${httpBase}/health`, {
+        method: http.RequestMethod.GET,
+        header: headers,
+        connectTimeout: 5000,
+        readTimeout: 8000
+      });
+      const rtt: number = Date.now() - startMs;
+      if (resp.responseCode === 401) {
+        return '鉴权失败 (401)：请核对 X-Bridge-Token';
+      }
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        return `网关返回异常状态 HTTP ${resp.responseCode} (${rtt} ms)`;
+      }
+      const raw: string = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+      try {
+        const parsed: BridgeHealthResponse = JSON.parse(raw) as BridgeHealthResponse;
+        if (parsed.ok) {
+          const svc: string = parsed.service !== undefined ? parsed.service : 'ssh-bridge';
+          return `网关连通正常 (${svc} · ${rtt} ms)`;
+        }
+        const errDetail: string = parsed.error !== undefined ? parsed.error : '未知异常';
+        return `网关返回错误: ${errDetail}`;
+      } catch (_parseErr) {
+        return `网关响应异常格式 (HTTP ${resp.responseCode} · ${rtt} ms)`;
+      }
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      return `网关连接失败: ${e.message}`;
+    } finally {
+      req.destroy();
+    }
+  }
+
+  private async getHttpBridgeBase(): Promise<string> {
+    const wsBase: string = await PrefsHelper.getInstance().getBridgeUrl();
+    return WsSshTransport.toHttpBridgeBase(wsBase);
   }
 
   private buildSftpPayload(

@@ -5,6 +5,7 @@ import { showToast } from '../../common/Utils';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { ModelProfileItem } from '../../model/AgentModel';
 import { AgentService } from '../../services/AgentService';
+import { WsSshTransport } from '../../services/WsSshTransport';
 import { ModelProfileDialog } from '../../components/EditConfirmDialog';
 
 @Entry
@@ -17,6 +18,8 @@ struct ModelConfigPage {
   @State bridgeToken: string = '';
   @State isTesting: boolean = false;
   @State testResult: string = '';
+  @State isTestingBridge: boolean = false;
+  @State bridgeTestResult: string = '';
 
   private dialogController: CustomDialogController | null = null;
 
@@ -117,6 +120,7 @@ struct ModelConfigPage {
             TextInput({ placeholder: '网关地址（如 ws://10.0.2.2:8765）', text: this.bridgeUrl })
               .height(40)
               .fontColor(this.palette().textPrimary)
+              .placeholderColor(this.palette().textMuted)
               .backgroundColor(this.palette().bgInput)
               .onChange((val: string) => {
                 this.bridgeUrl = val;
@@ -126,22 +130,52 @@ struct ModelConfigPage {
               .height(40)
               .type(InputType.Password)
               .fontColor(this.palette().textPrimary)
+              .placeholderColor(this.palette().textMuted)
               .backgroundColor(this.palette().bgInput)
               .onChange((val: string) => {
                 this.bridgeToken = val;
               })
 
-            Button('保存网关配置')
-              .width('100%')
-              .height(38)
-              .backgroundColor(this.palette().primary)
-              .fontColor(Color.White)
-              .enabled(this.bridgeUrl.trim() !== '')
-              .onClick(async () => {
-                await PrefsHelper.getInstance().setBridgeUrl(this.bridgeUrl);
-                await PrefsHelper.getInstance().setBridgeToken(this.bridgeToken);
-                showToast('SSH 网关配置已保存');
-              })
+            Row({ space: 8 }) {
+              Button('保存网关配置')
+                .layoutWeight(1)
+                .height(38)
+                .fontSize(13)
+                .backgroundColor(this.palette().primary)
+                .fontColor(Color.White)
+                .enabled(this.bridgeUrl.trim() !== '')
+                .onClick(async () => {
+                  await PrefsHelper.getInstance().setBridgeUrl(this.bridgeUrl);
+                  await PrefsHelper.getInstance().setBridgeToken(this.bridgeToken);
+                  showToast('SSH 网关配置已保存');
+                })
+
+              Button(this.isTestingBridge ? '探测中...' : '测网关连通')
+                .height(38)
+                .fontSize(13)
+                .enabled(!this.isTestingBridge && this.bridgeUrl.trim() !== '')
+                .backgroundColor(this.palette().primaryLight)
+                .fontColor(this.palette().primary)
+                .onClick(async () => {
+                  this.isTestingBridge = true;
+                  this.bridgeTestResult = '正在请求 /health 检查网关连通性与 Token...';
+                  const msg: string = await WsSshTransport.testBridgeHealth(this.bridgeUrl, this.bridgeToken);
+                  this.isTestingBridge = false;
+                  this.bridgeTestResult = msg;
+                  showToast(msg);
+                })
+            }
+            .width('100%')
+
+            if (this.bridgeTestResult !== '') {
+              Text(this.bridgeTestResult)
+                .width('100%')
+                .padding(10)
+                .fontSize(12)
+                .fontColor(this.bridgeTestResult.includes('正常') ? AppColors.SUCCESS : this.palette().textSecondary)
+                .backgroundColor(this.palette().bgInput)
+                .borderRadius(8)
+            }
           }
           .width('100%')
           .padding(14)

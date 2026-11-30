@@ -6,6 +6,9 @@ import { delayMs } from '../common/Utils';
 interface SandboxState {
   files: Map<string, RemoteFileItem>;
   nginxHealthy: boolean;
+  isGpuNode: boolean;
+  gpuStalePidAlive: boolean;
+  trainerRunning: boolean;
 }
 
 export class MockShellTransport implements ITerminalTransport {
@@ -120,12 +123,31 @@ export class MockShellTransport implements ITerminalTransport {
       }
     ];
 
+    if (isGpu) {
+      entries.push({
+        name: 'trainer.log',
+        path: '/var/log/trainer.log',
+        isDir: false,
+        size: 1420,
+        permissions: '-rw-r--r--',
+        modifiedAt: now - 90000,
+        content:
+          '[2026-11-30 14:10:02] WARN  Stale worker PID 4096 (python3 /srv/ai/train_llm.py --stale) holding 22600MiB VRAM on GPU 0\n' +
+          '[2026-11-30 14:12:41] ERROR CUDA out of memory: Tried to allocate 2.40 GiB (GPU 0 total 24564MiB, 23840MiB allocated)\n' +
+          '[2026-11-30 14:12:42] FATAL Container ops-trainer exited with code 137 (OOMKilled)\n' +
+          '# Hint: kill -9 4096 && docker restart ops-trainer\n'
+      });
+    }
+
     for (let i = 0; i < entries.length; i++) {
       files.set(entries[i].path, entries[i]);
     }
     const created: SandboxState = {
       files: files,
-      nginxHealthy: false
+      nginxHealthy: false,
+      isGpuNode: isGpu,
+      gpuStalePidAlive: isGpu,
+      trainerRunning: false
     };
     MockShellTransport.sandboxes.set(host.id, created);
     return created;
@@ -135,13 +157,17 @@ export class MockShellTransport implements ITerminalTransport {
     this.host = host;
     this.callbacks = callbacks;
     this.cwd = '/var/log';
-    MockShellTransport.getOrCreateState(host);
+    const state: SandboxState = MockShellTransport.getOrCreateState(host);
     await delayMs(250);
     this.connected = true;
     callbacks.onStatusChange(true, '本地仿真沙箱已就绪');
+    const scenarioHint: string = state.isGpuNode
+      ? '故障演练：CUDA 显存满载 & 容器 ops-trainer Exited (137)，可运行 nvidia-smi、ps aux、docker ps 或 cat trainer.log。'
+      : '故障演练：Nginx 502 & 根分区 98%，可运行 df -h、systemctl status nginx、cat nginx/error.log。';
     callbacks.onOutput(
       `[OpsPocket Sandbox] Connected to ${host.name} (${host.username}@${host.host})\n` +
-      `Tip: 输入 help 查看支持的仿真指令，或点击底部「AI 副驾驶」用自然语言生成/诊断命令。\n`
+      `${scenarioHint}\n` +
+      `Tip: 输入 help 查看支持的仿真指令，或点击底部「AI▲/AI▼」副驾驶排查。\n`
     );
   }
 
@@ -233,8 +259,8 @@ export class MockShellTransport implements ITerminalTransport {
   async autocomplete(prefix: string): Promise<string> {
     const builtins: string[] = [
       'help', 'pwd', 'ls', 'cd', 'cat', 'mkdir', 'touch', 'rm', 'mv',
-      'chmod', 'grep', 'head', 'tail', 'df -h', 'free -m', 'ps aux',
-      'ss -tulpn', 'docker ps', 'systemctl status nginx',
+      'chmod', 'grep', 'head', 'tail', 'kill -9 4096', 'df -h', 'free -m', 'ps aux',
+      'ss -tulpn', 'docker ps', 'docker restart ops-trainer', 'systemctl status nginx',
       'systemctl restart nginx', 'uname -a', 'ip addr', 'nvidia-smi', 'uptime', 'clear'
     ];
     const parts: string[] = prefix.split(/\s+/);
@@ -287,7 +313,7 @@ export class MockShellTransport implements ITerminalTransport {
 
     if (bin === 'help') {
       out =
-        '内置仿真命令: help, pwd, ls, ls -la, cd <dir>, cat <file>, head <file>, tail <file>, mkdir <dir>, touch <file>, mv <src> <dst>, chmod <755> <file>, rm <file>, grep <kw> <file>, df -h, free -m, ps aux, ss -tulpn, docker ps, systemctl status nginx, systemctl restart nginx, uname -a, ip addr, nvidia-smi, uptime, whoami, clear';
+        '内置仿真命令: help, pwd, ls, ls -la, cd <dir>, cat <file>, head <file>, tail <file>, mkdir <dir>, touch <file>, mv <src> <dst>, chmod <755> <file>, rm <file>, grep <kw> <file>, kill -9 <pid>, df -h, free -m, ps aux, ss -tulpn, docker ps, docker restart <name>, systemctl status nginx, systemctl restart nginx, uname -a, ip addr, nvidia-smi, uptime, whoami, clear';
     } else if (bin === 'pwd') {
       out = this.cwd;
     } else if (bin === 'whoami') {
@@ -300,7 +326,28 @@ export class MockShellTransport implements ITerminalTransport {
       const port80Line: string = state.nginxHealthy ? 'LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:(("nginx",pid=1042,fd=6))\n' : '';
       out = `Netid State  Local Address:Port  Peer Address:Port\n${port80Line}LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=811,fd=3))\nLISTEN 0 128 127.0.0.1:8080 0.0.0.0:* users:(("node",pid=2084,fd=18))`;
     } else if (bin === 'nvidia-smi') {
-      out = '+-----------------------------------------------------------------------------+\n| NVIDIA-SMI 550.90.07   Driver Version: 550.90.07   CUDA Version: 12.4       |\n| GPU  Name        Persistence-M | Bus-Id        Disp.A | Volatile Uncorr. ECC |\n|   0  NVIDIA RTX 4090       Off | 00000000:01:00.0 Off |                  Off |\n| 38%   54C    P2   165W / 450W |  21840MiB / 24564MiB |     42%      Default |\n+-----------------------------------------------------------------------------+';
+      if (state.isGpuNode) {
+        const memLine: string = state.gpuStalePidAlive
+          ? '| 97%   78C    P2   345W / 450W |  23840MiB / 24564MiB |     98%      Default |'
+          : '| 12%   42C    P8    32W / 450W |   1240MiB / 24564MiB |      4%      Default |';
+        const procLine: string = state.gpuStalePidAlive
+          ? '|    0   N/A  N/A      4096      C   python3 /srv/ai/train_llm.py   22600MiB |'
+          : (state.trainerRunning
+            ? '|    0   N/A  N/A      5120      C   python3 /srv/ai/ops_trainer.py   980MiB |'
+            : '|  No stale compute processes found                                           |');
+        out =
+          '+-----------------------------------------------------------------------------+\n' +
+          '| NVIDIA-SMI 550.90.07   Driver Version: 550.90.07   CUDA Version: 12.4       |\n' +
+          '| GPU  Name        Persistence-M | Bus-Id        Disp.A | Volatile Uncorr. ECC |\n' +
+          '|   0  NVIDIA RTX 4090       Off | 00000000:01:00.0 Off |                  Off |\n' +
+          `${memLine}\n` +
+          '+-----------------------------------------------------------------------------+\n' +
+          '| Processes:                                                                  |\n' +
+          `${procLine}\n` +
+          '+-----------------------------------------------------------------------------+';
+      } else {
+        out = '+-----------------------------------------------------------------------------+\n| NVIDIA-SMI 550.90.07   Driver Version: 550.90.07   CUDA Version: 12.4       |\n| GPU  Name        Persistence-M | Bus-Id        Disp.A | Volatile Uncorr. ECC |\n|   0  NVIDIA RTX 4090       Off | 00000000:01:00.0 Off |                  Off |\n| 38%   54C    P2   165W / 450W |  21840MiB / 24564MiB |     42%      Default |\n+-----------------------------------------------------------------------------+';
+      }
     } else if (bin === 'uptime') {
       out = '14:18:12 up 14 days,  5:42,  1 user,  load average: 1.85, 1.42, 0.96';
     } else if (bin === 'ls') {
@@ -439,12 +486,56 @@ export class MockShellTransport implements ITerminalTransport {
         'USER       PID %CPU %MEM    VSZ   RSS COMMAND\n' +
         'root         1  0.0  0.1 168940 11240 /sbin/init\n' +
         (state.nginxHealthy ? 'www-data  1042  0.2  0.5  56210 21400 nginx: worker process\n' : '') +
+        (state.isGpuNode && state.gpuStalePidAlive ? 'ai-lab    4096 98.4 62.0 24180400 18420100 python3 /srv/ai/train_llm.py --stale\n' : '') +
+        (state.isGpuNode && state.trainerRunning ? 'ai-lab    5120 18.2 12.4 4812000 1980400 python3 /srv/ai/ops_trainer.py\n' : '') +
         'ops       2084  0.8  1.4 312040 58120 node /srv/api/server.js';
+    } else if (bin === 'kill') {
+      const targetPid: string = parts.length > 1 ? parts[parts.length - 1] : '';
+      if (targetPid === '' || targetPid.startsWith('-')) {
+        out = 'Usage: kill [-9] <pid>';
+      } else if (state.isGpuNode && targetPid === '4096') {
+        if (state.gpuStalePidAlive) {
+          state.gpuStalePidAlive = false;
+          out = '[OK] Sent SIGKILL to PID 4096 -> GPU VRAM freed (22600MiB released).';
+        } else {
+          out = 'bash: kill: (4096) - No such process (already terminated)';
+        }
+      } else {
+        out = `bash: kill: (${targetPid}) - No such process`;
+      }
     } else if (bin === 'docker') {
-      out =
-        'CONTAINER ID   IMAGE              STATUS                    PORTS                    NAMES\n' +
-        'a3f92c18d012   redis:7-alpine     Up 6 days                 0.0.0.0:6379->6379/tcp   ops-redis\n' +
-        '9b18e44c2f71   mysql:8.0          Up 6 days                 0.0.0.0:3306->3306/tcp   ops-mysql';
+      if (arg1 === 'restart' || arg1 === 'start') {
+        const containerName: string = arg2;
+        if (containerName === '') {
+          out = `Usage: docker ${arg1} <container>`;
+        } else if (state.isGpuNode && containerName === 'ops-trainer') {
+          if (state.gpuStalePidAlive) {
+            out =
+              '[ERROR] Cannot start ops-trainer: GPU 0 VRAM critically full (23840MiB/24564MiB).\n' +
+              'Hint: run `ps aux` or `nvidia-smi` to find stale PID 4096, then `kill -9 4096` first.';
+          } else {
+            state.trainerRunning = true;
+            out = '[OK] ops-trainer restarted -> Up Less than a minute (GPU healthy)';
+          }
+        } else if (containerName === 'ops-redis' || containerName === 'ops-mysql') {
+          out = `[OK] ${containerName} ${arg1}ed`;
+        } else {
+          out = `Error response from daemon: No such container: ${containerName}`;
+        }
+      } else {
+        const baseContainers: string =
+          'CONTAINER ID   IMAGE              STATUS                      PORTS                    NAMES\n' +
+          'a3f92c18d012   redis:7-alpine     Up 6 days                   0.0.0.0:6379->6379/tcp   ops-redis\n' +
+          '9b18e44c2f71   mysql:8.0          Up 6 days                   0.0.0.0:3306->3306/tcp   ops-mysql';
+        if (state.isGpuNode) {
+          const trainerLine: string = state.trainerRunning
+            ? '\nc418a902b7e1   pytorch:2.4-cuda12 Up Less than a minute         0.0.0.0:8888->8888/tcp   ops-trainer'
+            : '\nc418a902b7e1   pytorch:2.4-cuda12 Exited (137) 4 minutes ago  OOMKilled                ops-trainer';
+          out = `${baseContainers}${trainerLine}`;
+        } else {
+          out = baseContainers;
+        }
+      }
     } else if (trimmed === 'systemctl status nginx') {
       if (state.nginxHealthy) {
         out =

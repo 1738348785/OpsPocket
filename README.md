@@ -4,17 +4,19 @@
 
 ## 核心亮点
 
-1. **双模式终端引擎（`ITerminalTransport` 抽象）**
-   - **真实 SSH 模式**：通过 `WebSocket` 连接轻量 `ssh-bridge` 网关，真连真实 Linux 服务器。
-   - **本地仿真沙箱（零配置开箱体验）**：纯 ArkTS 状态机模拟真实 Linux Shell 与虚拟文件系统（预置 Nginx 502 与磁盘爆满 98% 演练场景，删大日志后 `df -h` 联动恢复）。
+1. **双模式终端引擎（`ITerminalTransport`）与多端自适应**
+   - **真实 SSH 模式**：通过 `WebSocket` 连接轻量 `ssh-bridge` 网关，支持 **密码** 及 **SSH 私钥（Ed25519 / RSA / ECDSA + 可选 Passphrase）** 认证、流式半行 PTY 输出缓冲、窗口尺寸自适应 `resize` 及断线重连/切沙箱恢复横幅。
+   - **本地仿真沙箱（双故障演练场景）**：`sandbox-web-01` 预置 Nginx 502 与根分区占用 98%（`/var/log/huge-access.log`）场景；`sandbox-gpu-02` 预置 CUDA 显存满载（`nvidia-smi` PID `4096`）与容器 `ops-trainer` `OOMKilled` 场景，支持 `kill -9 4096 && docker restart ops-trainer` 联动恢复。
+   - **深浅色主题 & 手机/平板自适应**：支持全局深色/浅色主题持久化切换，基于 `BreakpointSystem` 适配平板侧边导航栏、终端 AI 分栏、Agent 会话 Master-Detail 分栏与双列网格布局。
 2. **SFTP 远程文件管理**
-   - 面包屑目录浏览、文件名过滤、新建目录、删除、在线预览与弹窗编辑文本配置（≤ 200KB，取消不改原文件），支持一键发送日志给 AI 诊断。
+   - 可点击面包屑导航、文件名实时过滤、按名称/大小/时间排序、新建文件（`+ 文件`）、新建目录（`+ 目录`）、改名（`rename`）、八进制权限修改（`chmod`）、删除及在线文本编辑（≤ 200KB，取消不改原文件），支持一键发送日志给 AI 诊断。
 3. **AI Ops Agent + 终端副驾驶**
-   - 支持 OpenAI 兼容接口（DeepSeek / 通义千问 / 硅基流动 / 本地 Ollama）与 **离线零配置演示引擎** 双模式。
-   - 支持本地 **Function Calling** 读写 `RdbStore`（查主机、搜指令、归档排错日志），内置 **高危命令黑名单拦截**（`rm -rf` / `mkfs` / `reboot` 等强制二次确认）。
-4. **实用手机端运维工具**
-   - 原生 `TCPSocket` 端口 RTT 探测 & `http` 存活检查；
-   - `chmod` 九宫格权限勾选、Cron 可视化生成器、IPv4/CIDR 滑块子网计算、时间戳/Base64/URL/SHA-256（`@kit.CryptoArchitectureKit`）。
+   - 支持 OpenAI 兼容接口（DeepSeek / 通义千问 / 硅基流动 / 本地 Ollama）与 **离线零配置演示引擎** 双模式，支持多轮对话历史（10 条窗口）、多会话切换/删除、代码块一键复制及至多 3 轮 ReAct Tool Calling。
+   - 内置 5 个本地工具：`list_hosts`、`search_commands`、`save_bug_log`、`list_open_bugs`、`probe_tcp_port`（原生 `TCPSocket` 实时测端口并自动归档至工具历史库），内置 **高危命令黑名单拦截**（`rm -rf` / `mkfs` / `reboot` 等强制二次确认）。
+4. **运维工具箱与数据便携闭环**
+   - 原生 `TCPSocket` 单端口探测、常用端口批量扫描矩阵（`22/80/443/3306/6379/8080/8765`）与 `http` 存活检查；
+   - 六合一触控计算器：`chmod` 九宫格、Cron 可视化生成器、IPv4/CIDR 滑块子网计算、四进制（DEC/HEX/BIN/OCT）原反补码与存储换算、Base64/URL/MD5/SHA-256/UUID/时间戳互转、HTTP 状态码与常见端口速查字典；
+   - 支持在「模型与网关配置」中一键测试 `ssh-bridge` `/health` 连通性与 Token 鉴权，并支持 `RdbStore` 脱敏 JSON 备份导出与按名称去重导入恢复。
 
 ## 12 页面架构（5 主 Tab + 7 路由页）
 
@@ -59,7 +61,7 @@ python bridge_server.py
 ```
 在 App 的「Agent -> 模型与网关配置」或「个人中心」填写网关地址（模拟器访问宿主机常用 `ws://10.0.2.2:8765`）与 `Bridge Token` 即可连接真实主机。
 
-## v2.0 开源 Roadmap
+## 后续规划
 
 - [ ] 通过 NAPI 封装 `libssh2` 实现端侧直连 22 端口（`NativeSshTransport` 实现 `ITerminalTransport`）
 - [ ] 使用 `@kit.AssetStoreKit` 关键资产存储加密保存 SSH 密码、私钥与 LLM API Key

@@ -2,7 +2,7 @@ import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, HOST_GROUPS, PAGE_SIZE, ProbeRouteParams, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
-import { delayMs, showToast } from '../../common/Utils';
+import { copyToClipboard, delayMs, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { HostItem, createDefaultHost } from '../../model/HostModel';
@@ -38,6 +38,19 @@ export struct HostListTab {
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
+  }
+
+  private getHostSummaryText(): string {
+    let sandboxCnt: number = 0;
+    let sshCnt: number = 0;
+    for (let i = 0; i < this.hosts.length; i++) {
+      if (this.hosts[i].mode === 'sandbox') {
+        sandboxCnt += 1;
+      } else {
+        sshCnt += 1;
+      }
+    }
+    return `当前列表 ${this.hosts.length} 台 · 沙箱 ${sandboxCnt} · SSH ${sshCnt}`;
   }
 
   async loadInitial(): Promise<void> {
@@ -137,7 +150,7 @@ export struct HostListTab {
             .fontSize(20)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.palette().textPrimary)
-          Text('SSH 远程网关 · 本地仿真演练沙箱')
+          Text(this.hosts.length > 0 ? this.getHostSummaryText() : 'SSH 远程网关 · 本地仿真演练沙箱')
             .fontSize(12)
             .fontColor(this.palette().textSecondary)
         }
@@ -247,10 +260,29 @@ export struct HostListTab {
                       }
                       .width('100%')
 
-                      Text(`${item.username}@${item.host}:${item.port}  ·  ${item.groupName}`)
-                        .fontSize(12)
-                        .fontFamily('monospace')
-                        .fontColor(this.palette().textSecondary)
+                      Row({ space: 6 }) {
+                        Text(`${item.username}@${item.host}:${item.port}  ·  ${item.groupName}`)
+                          .fontSize(12)
+                          .fontFamily('monospace')
+                          .fontColor(this.palette().textSecondary)
+                          .layoutWeight(1)
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                        Text('复制SSH')
+                          .fontSize(10)
+                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                          .borderRadius(6)
+                          .backgroundColor(this.palette().bgInput)
+                          .fontColor(this.palette().textSecondary)
+                          .onClick(() => {
+                            const sshCmd: string = item.port === 22
+                              ? `ssh ${item.username}@${item.host}`
+                              : `ssh -p ${item.port} ${item.username}@${item.host}`;
+                            copyToClipboard(sshCmd, `已复制: ${sshCmd}`);
+                          })
+                      }
+                      .width('100%')
 
                       if (item.remark !== '') {
                         Text(item.remark)

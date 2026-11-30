@@ -715,11 +715,11 @@ struct OpsCalcPage {
 
       Column({ space: 8 }) {
         Row({ space: 8 }) {
-          TextInput({ placeholder: '分', text: this.cronMin }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronMin = v; })
-          TextInput({ placeholder: '时', text: this.cronHour }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronHour = v; })
-          TextInput({ placeholder: '日', text: this.cronDom }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronDom = v; })
-          TextInput({ placeholder: '月', text: this.cronMon }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronMon = v; })
-          TextInput({ placeholder: '周', text: this.cronDow }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronDow = v; })
+          TextInput({ placeholder: '分', text: this.cronMin }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).placeholderColor(this.palette().textMuted).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronMin = v; })
+          TextInput({ placeholder: '时', text: this.cronHour }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).placeholderColor(this.palette().textMuted).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronHour = v; })
+          TextInput({ placeholder: '日', text: this.cronDom }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).placeholderColor(this.palette().textMuted).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronDom = v; })
+          TextInput({ placeholder: '月', text: this.cronMon }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).placeholderColor(this.palette().textMuted).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronMon = v; })
+          TextInput({ placeholder: '周', text: this.cronDow }).layoutWeight(1).height(38).fontColor(this.palette().textPrimary).placeholderColor(this.palette().textMuted).backgroundColor(this.palette().bgInput).onChange((v: string) => { this.cronDow = v; })
         }
         Text('顺序：分 (0-59)  时 (0-23)  日 (1-31)  月 (1-12)  周 (0-6)')
           .fontSize(11)
@@ -758,6 +758,7 @@ struct OpsCalcPage {
         TextInput({ placeholder: 'IPv4 地址（如 192.168.1.100）', text: this.cidrIp })
           .height(40)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((v: string) => {
             this.cidrIp = v;
@@ -852,6 +853,7 @@ struct OpsCalcPage {
         TextInput({ placeholder: `输入 ${this.inputBaseMode} 整数（支持负数）`, text: this.baseValueInput })
           .height(40)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((v: string) => {
             this.baseValueInput = v;
@@ -902,6 +904,7 @@ struct OpsCalcPage {
           .height(38)
           .type(InputType.Number)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((v: string) => {
             this.storageMbInput = v;
@@ -932,6 +935,7 @@ struct OpsCalcPage {
         TextArea({ placeholder: '输入待编码、解码或哈希的文本...', text: this.rawText })
           .height(80)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((v: string) => {
             this.rawText = v;
@@ -1044,6 +1048,7 @@ struct OpsCalcPage {
             .height(38)
             .type(InputType.Number)
             .fontColor(this.palette().textPrimary)
+            .placeholderColor(this.palette().textMuted)
             .backgroundColor(this.palette().bgInput)
             .onChange((v: string) => {
               this.tsInput = v;
@@ -1073,6 +1078,7 @@ struct OpsCalcPage {
             .layoutWeight(1)
             .height(38)
             .fontColor(this.palette().textPrimary)
+            .placeholderColor(this.palette().textMuted)
             .backgroundColor(this.palette().bgInput)
             .onChange((v: string) => {
               this.dateInput = v;
@@ -1111,6 +1117,7 @@ struct OpsCalcPage {
       TextInput({ placeholder: '搜索状态码或端口（如 502、3306、Redis）...', text: this.dictQuery })
         .height(40)
         .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
         .backgroundColor(this.palette().bgCard)
         .onChange((val: string) => {
           this.dictQuery = val;

@@ -1,5 +1,6 @@
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, Routes } from '../../common/Constants';
 import { THEME_KEY, ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
@@ -11,7 +12,7 @@ import { PrefsHelper } from '../../database/PrefsHelper';
 import { RdbHelper } from '../../database/RdbHelper';
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
 import { ProfileInfo } from '../../model/AgentModel';
-import { ProfileEditDialog } from '../../components/EditConfirmDialog';
+import { ImportBackupDialog, ProfileEditDialog } from '../../components/EditConfirmDialog';
 
 @Component
 export struct ProfileTab {
@@ -36,6 +37,7 @@ export struct ProfileTab {
   @State backupPreview: string = '';
 
   private profileDialog: CustomDialogController | null = null;
+  private importDialog: CustomDialogController | null = null;
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
@@ -74,6 +76,26 @@ export struct ProfileTab {
       autoCancel: true
     });
     this.profileDialog.open();
+  }
+
+  private openImportDialog(): void {
+    this.importDialog = new CustomDialogController({
+      builder: ImportBackupDialog({
+        onConfirm: async (rawJson: string) => {
+          try {
+            const summary: string = await RdbHelper.getInstance().importFromJson(rawJson);
+            await this.loadProfileData();
+            showToast(summary);
+          } catch (err) {
+            const e: BusinessError = err as BusinessError;
+            const msg: string = e.message !== undefined && e.message !== '' ? e.message : JSON.stringify(err);
+            showToast(`导入失败：${msg}`);
+          }
+        }
+      }),
+      autoCancel: true
+    });
+    this.importDialog.open();
   }
 
   private openUrl(url: string): void {
@@ -315,11 +337,11 @@ export struct ProfileTab {
         .fontSize(15)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.palette().textPrimary)
-      Text('支持导出完整主机与知识库 JSON（密码/私钥自动脱敏）')
+      Text('支持导出/导入主机与知识库 JSON（密码/私钥自动脱敏、导入去重）')
         .fontSize(11)
         .fontColor(this.palette().textMuted)
 
-      Row({ space: 10 }) {
+      Row({ space: 8 }) {
         Button('导出脱敏 JSON 备份')
           .layoutWeight(1)
           .height(38)
@@ -331,18 +353,29 @@ export struct ProfileTab {
             copyToClipboard(this.backupPreview, '脱敏备份 JSON 已复制');
           })
 
-        Button('恢复默认预置数据')
+        Button('导入 JSON 恢复')
           .layoutWeight(1)
           .height(38)
           .fontSize(12)
-          .backgroundColor(this.palette().dangerBg)
-          .fontColor(AppColors.DANGER)
-          .onClick(async () => {
-            await RdbHelper.getInstance().resetToSeedData();
-            await this.loadProfileData();
-            showToast('已重置为初始预置数据');
+          .backgroundColor(this.palette().primaryLight)
+          .fontColor(this.palette().primary)
+          .onClick(() => {
+            this.openImportDialog();
           })
       }
+      .width('100%')
+
+      Button('恢复默认预置数据')
+        .width('100%')
+        .height(36)
+        .fontSize(12)
+        .backgroundColor(this.palette().dangerBg)
+        .fontColor(AppColors.DANGER)
+        .onClick(async () => {
+          await RdbHelper.getInstance().resetToSeedData();
+          await this.loadProfileData();
+          showToast('已重置为初始预置数据');
+        })
 
       if (this.backupPreview !== '') {
         Scroll() {

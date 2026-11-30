@@ -1,4 +1,4 @@
-import { http } from '@kit.NetworkKit';
+import { http, socket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { ChatMessageItem, ModelProfileItem, ToolCallRecord } from '../model/AgentModel';
 import { HostItem } from '../model/HostModel';
@@ -6,6 +6,7 @@ import { CommandBugItem } from '../model/CommandBugModel';
 import { PrefsHelper } from '../database/PrefsHelper';
 import { HostDao } from '../database/HostDao';
 import { CommandBugDao } from '../database/CommandBugDao';
+import { ToolHistoryDao } from '../database/ToolHistoryDao';
 import { delayMs } from '../common/Utils';
 
 export interface AgentReply {
@@ -91,6 +92,16 @@ interface SearchCmdArgs {
   keyword?: string;
 }
 
+interface ProbePortProps {
+  host: ToolProperty;
+  port: ToolProperty;
+}
+
+interface ProbePortArgs {
+  host?: string;
+  port?: number | string;
+}
+
 interface ChatCompletionRequestBody {
   model: string;
   messages: ChatCompletionMessage[];
@@ -125,6 +136,15 @@ export class AgentService {
       properties: saveBugProps,
       required: ['title', 'commandText', 'note']
     };
+    const probePortProps: ProbePortProps = {
+      host: { type: 'string', description: '目标主机 IP 或域名，例如 10.0.2.2' },
+      port: { type: 'integer', description: '目标 TCP 端口号 (1-65535)，例如 8765' }
+    };
+    const probePortSchema: ToolSchema = {
+      type: 'object',
+      properties: probePortProps,
+      required: ['host', 'port']
+    };
     return [
       {
         type: 'function',
@@ -156,6 +176,14 @@ export class AgentService {
           name: 'list_open_bugs',
           description: '查询本地 RdbStore 中所有仍处于“排查中 (open)”状态的未解决故障',
           parameters: listHostsSchema
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'probe_tcp_port',
+          description: '使用原生 TCPSocket 主动探测目标 IP/域名指定端口的连通性与 RTT 延迟',
+          parameters: probePortSchema
         }
       }
     ];
@@ -244,6 +272,79 @@ export class AgentService {
       };
     }
 
+    if (name === 'probe_tcp_port') {
+      let targetHost: string = '';
+      let targetPort: number = 0;
+      try {
+        const args: ProbePortArgs = JSON.parse(rawArgs) as ProbePortArgs;
+        targetHost = typeof args.host === 'string' ? args.host.trim() : '';
+        if (typeof args.port === 'number') {
+          targetPort = Math.floor(args.port);
+        } else if (typeof args.port === 'string') {
+          targetPort = parseInt(args.port.trim(), 10);
+        }
+      } catch (_parseErr) {
+        return {
+          toolName: 'probe_tcp_port',
+          argsSummary: rawArgs,
+          resultSummary: '参数解析失败，需提供 JSON 格式的 host 与 port',
+          success: false
+        };
+      }
+      if (targetHost === '' || isNaN(targetPort) || targetPort < 1 || targetPort > 65535) {
+        return {
+          toolName: 'probe_tcp_port',
+          argsSummary: rawArgs,
+          resultSummary: '参数无效：请提供有效的 host 与 1~65535 端口',
+          success: false
+        };
+      }
+      const startMs: number = Date.now();
+      const tcp: socket.TCPSocket = socket.constructTCPSocketInstance();
+      let ok: boolean = false;
+      let summary: string = '';
+      try {
+        await tcp.connect({
+          address: {
+            address: targetHost,
+            port: targetPort,
+            family: 1
+          },
+          timeout: 3500
+        });
+        const rtt: number = Date.now() - startMs;
+        ok = true;
+        summary = `TCP ${targetHost}:${targetPort} 连通成功，RTT ${rtt} ms`;
+      } catch (err) {
+        const e: BusinessError = err as BusinessError;
+        const rtt: number = Date.now() - startMs;
+        summary = `TCP ${targetHost}:${targetPort} 不可达或超时 (${rtt} ms): ${e.message}`;
+      } finally {
+        try {
+          await tcp.close();
+        } catch (_closeErr) {
+          // Ignore close error
+        }
+      }
+      try {
+        await ToolHistoryDao.insert({
+          id: 0,
+          toolType: 'probe',
+          inputSummary: `Agent TCP ${targetHost}:${targetPort}`,
+          outputSummary: summary,
+          createdAt: Date.now()
+        });
+      } catch (_dbErr) {
+        // Ignore history logging error
+      }
+      return {
+        toolName: 'probe_tcp_port',
+        argsSummary: `${targetHost}:${targetPort}`,
+        resultSummary: summary,
+        success: ok
+      };
+    }
+
     return {
       toolName: name,
       argsSummary: rawArgs,
@@ -285,6 +386,27 @@ export class AgentService {
       };
     }
 
+    if (lower.includes('探测') || lower.includes('测端口') || lower.includes('通不通') || lower.includes('连通')) {
+      const match: RegExpMatchArray | null = `${prompt}\n${contextLog}`.match(/([a-zA-Z0-9.-]+):(\d{1,5})/);
+      const targetHost: string = match !== null && match.length >= 3 ? match[1] : '10.0.2.2';
+      const parsedPort: number = match !== null && match.length >= 3 ? parseInt(match[2], 10) : 8765;
+      const targetPort: number = !isNaN(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 8765;
+      const probeArgs: ProbePortArgs = { host: targetHost, port: targetPort };
+      const rec: ToolCallRecord = await AgentService.executeLocalTool('probe_tcp_port', JSON.stringify(probeArgs));
+      calls.push(rec);
+      return {
+        ok: true,
+        content:
+          `已调用原生 \`TCPSocket\` 本地工具 \`probe_tcp_port\` 完成实测：\n\n` +
+          `• 探测结果：${rec.resultSummary}\n` +
+          `• 探测记录已自动归档到工具历史库。\n\n` +
+          `如需同时确认对端服务监听情况，可执行：\n\`\`\`bash\nss -tulpn | grep :${targetPort}\n\`\`\``,
+        suggestedCommand: `ss -tulpn | grep :${targetPort}`,
+        toolCalls: calls,
+        errorMessage: ''
+      };
+    }
+
     if (lower.includes('主机') || lower.includes('服务器') || lower.includes('host') || lower.includes('沙箱')) {
       const rec: ToolCallRecord = await AgentService.executeLocalTool('list_hosts', '{}');
       calls.push(rec);
@@ -292,6 +414,24 @@ export class AgentService {
         ok: true,
         content: `我已检索本地 RdbStore 主机资产库，当前可用节点如下：\n\n${rec.resultSummary}\n\n建议优先连接「sandbox-web-01（故障演练机）」体验终端排错、SFTP 与 AI 诊断闭环。`,
         suggestedCommand: 'df -h && systemctl status nginx',
+        toolCalls: calls,
+        errorMessage: ''
+      };
+    }
+
+    if (lower.includes('cuda') || lower.includes('显存') || lower.includes('gpu') || lower.includes('ops-trainer') || lower.includes('4096')) {
+      const kwArgs: SearchCmdArgs = { keyword: 'oom' };
+      const rec: ToolCallRecord = await AgentService.executeLocalTool('search_commands', JSON.stringify(kwArgs));
+      calls.push(rec);
+      return {
+        ok: true,
+        content:
+          '【GPU / Docker OOM 根因诊断】\n' +
+          '1. 现象识别：检测到 `CUDA out of memory` 或容器 `ops-trainer` 异常退出（Exited 137 / OOMKilled）。\n' +
+          '2. 根因分析：僵尸训练进程 PID `4096` 占用过量 GPU 显存（约 22.6 GiB），导致新任务显存不足并触发 OOMKilled。\n' +
+          '3. 修复步骤：先终止异常进程 `4096` 释放显存，再重启 `ops-trainer` 容器并运行 `nvidia-smi` 复查。\n\n' +
+          '建议修复命令：\n```bash\nkill -9 4096 && docker restart ops-trainer\n```',
+        suggestedCommand: 'kill -9 4096 && docker restart ops-trainer',
         toolCalls: calls,
         errorMessage: ''
       };
@@ -480,7 +620,7 @@ export class AgentService {
 
     try {
       const sysPrompt: string =
-        '你是 OpsPocket 鸿蒙移动端运维 AI Agent。请给出简洁精准的中文排错分析，必要时调用本地工具查询主机、检索指令、查看未解决故障或保存排错记录；若需用户执行命令，请在回复中包含单条可执行的 bash 代码块。';
+        '你是 OpsPocket 鸿蒙移动端运维 AI Agent。请给出简洁精准的中文排错分析，必要时调用本地工具查询主机、检索指令、查看未解决故障、归档排错记录或调用 probe_tcp_port 实测端口连通性；若需用户执行命令，请在回复中包含单条可执行的 bash 代码块。';
       const userContent: string = contextLog.trim() !== ''
         ? `${prompt}\n\n[附带终端/日志上下文]\n${contextLog}`
         : prompt;

@@ -36,6 +36,7 @@ export struct AgentChatTab {
   private readonly quickPrompts: string[] = [
     '帮我查看当前有哪些主机和沙箱',
     '有哪些未解决的排查中故障？',
+    '帮我探测 10.0.2.2:8765 端口连通性',
     '分析一下 Nginx 502 和磁盘 98% 怎么排查',
     '把刚才的问题归档到排错日志'
   ];
@@ -70,14 +71,21 @@ export struct AgentChatTab {
   }
 
   private async createNewSession(): Promise<void> {
-    const num: number = this.sessions.length + 1;
+    const existingIds: Set<string> = new Set<string>();
+    for (let i = 0; i < this.sessions.length; i++) {
+      existingIds.add(this.sessions[i].sessionId);
+    }
+    let num: number = 1;
+    while (existingIds.has(`会话-${num}`)) {
+      num += 1;
+    }
     const newId: string = `会话-${num}`;
     this.currentSessionId = newId;
     await ChatDao.insert({
       id: 0,
       sessionId: newId,
       role: 'assistant',
-      content: `已开启新会话「${newId}」。支持多轮上下文追问、本地主机/排错工具调用与一键命令执行。`,
+      content: `已开启新会话「${newId}」。支持多轮上下文追问、本地主机/排错/端口探测工具调用与一键命令执行。`,
       toolCallsJson: '[]',
       suggestedCommand: '',
       createdAt: Date.now()
@@ -320,6 +328,10 @@ export struct AgentChatTab {
                     }
                     .alignItems(HorizontalAlign.Start)
                     .layoutWeight(1)
+                    .onClick(() => {
+                      this.currentSessionId = sess.sessionId;
+                      this.loadState();
+                    })
 
                     if (sess.sessionId !== 'default') {
                       Text('×')
@@ -335,10 +347,6 @@ export struct AgentChatTab {
                   .padding(10)
                   .borderRadius(10)
                   .backgroundColor(this.currentSessionId === sess.sessionId ? this.palette().primaryLight : this.palette().bgInput)
-                  .onClick(() => {
-                    this.currentSessionId = sess.sessionId;
-                    this.loadState();
-                  })
                 }
               }, (sess: ChatSessionSummary) => `${sess.sessionId}_${sess.messageCount}`)
             }
@@ -379,9 +387,14 @@ export struct AgentChatTab {
                 Text(`${sess.title} (${sess.messageCount})`)
                   .fontSize(12)
                   .fontColor(this.currentSessionId === sess.sessionId ? Color.White : this.palette().textSecondary)
+                  .onClick(() => {
+                    this.currentSessionId = sess.sessionId;
+                    this.loadState();
+                  })
                 if (sess.sessionId !== 'default') {
                   Text('×')
                     .fontSize(13)
+                    .padding({ left: 4, right: 2 })
                     .fontColor(this.currentSessionId === sess.sessionId ? Color.White : AppColors.DANGER)
                     .onClick(() => {
                       this.deleteSession(sess.sessionId);
@@ -391,10 +404,6 @@ export struct AgentChatTab {
               .padding({ left: 10, right: 10, top: 5, bottom: 5 })
               .borderRadius(14)
               .backgroundColor(this.currentSessionId === sess.sessionId ? this.palette().primary : this.palette().bgCard)
-              .onClick(() => {
-                this.currentSessionId = sess.sessionId;
-                this.loadState();
-              })
             }, (sess: ChatSessionSummary) => `${sess.sessionId}_${sess.messageCount}`)
           }
           .padding({ left: 14, right: 14, top: 8, bottom: 4 })
@@ -438,12 +447,23 @@ export struct AgentChatTab {
         ForEach(this.messages, (msg: ChatMessageItem) => {
           ListItem() {
             Column({ space: 8 }) {
-              Row() {
+              Row({ space: 8 }) {
                 Text(msg.role === 'user' ? '我' : 'OpsPocket Agent')
                   .fontSize(11)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(msg.role === 'user' ? this.palette().primary : AppColors.CYAN)
                 Blank()
+                if (msg.role === 'assistant') {
+                  Text('复制')
+                    .fontSize(10)
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .borderRadius(6)
+                    .backgroundColor(this.palette().bgInput)
+                    .fontColor(this.palette().textSecondary)
+                    .onClick(() => {
+                      copyToClipboard(msg.content, '已复制 Agent 回复');
+                    })
+                }
                 Text(formatShortTime(msg.createdAt))
                   .fontSize(10)
                   .fontColor(this.palette().textMuted)
@@ -588,6 +608,7 @@ export struct AgentChatTab {
           .layoutWeight(1)
           .height(40)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.inputText = val;

@@ -25,6 +25,7 @@ struct TerminalPage {
   @State cmdInput: string = '';
   @State statusLabel: string = '正在连接...';
   @State isConnected: boolean = false;
+  @State lastConnectError: string = '';
   @State fontSize: number = 13;
   @State showCopilot: boolean = false;
   @State aiPrompt: string = '';
@@ -136,15 +137,18 @@ struct TerminalPage {
     }, 40);
   }
 
-  private async connectHost(): Promise<void> {
+  private async connectHost(forceSandbox: boolean = false): Promise<void> {
     await this.transport.disconnect();
     this.pendingLine = null;
+    this.lastConnectError = '';
     const runMode: string = await PrefsHelper.getInstance().getRunMode();
-    if (this.host.mode === 'ssh' && runMode === 'live') {
+    if (!forceSandbox && this.host.mode === 'ssh' && runMode === 'live') {
       this.transport = new WsSshTransport();
     } else {
       this.transport = new MockShellTransport();
-      if (this.host.mode === 'ssh') {
+      if (forceSandbox) {
+        this.appendOutput('[演练切换] 已以本地仿真沙箱接管当前会话（不影响原有 SSH 凭据）。\n');
+      } else if (this.host.mode === 'ssh') {
         this.appendOutput('[提示] 当前处于离线沙箱模式，如需真实 SSH 请在「我的」切为联机模式并启动 ssh-bridge。\n');
       }
     }
@@ -155,13 +159,15 @@ struct TerminalPage {
       },
       onStatusChange: (connected: boolean, label: string) => {
         this.isConnected = connected;
-        this.statusLabel = label;
+        this.statusLabel = forceSandbox && connected ? '本地沙箱演练中' : label;
         if (connected) {
+          this.lastConnectError = '';
           const cols: number = isWideScreen(this.currentBreakpoint) ? 96 : 48;
           this.transport.resize(cols, 32);
         }
       },
       onError: (msg: string) => {
+        this.lastConnectError = msg;
         this.appendOutput(`[ERROR] ${msg}\n`);
         showToast(msg);
       }
@@ -296,7 +302,7 @@ struct TerminalPage {
             .backgroundColor(AppColors.WARNING)
             .fontColor(Color.White)
             .onClick(() => {
-              this.connectHost();
+              this.connectHost(false);
             })
         }
 
@@ -325,6 +331,36 @@ struct TerminalPage {
       .width('100%')
       .padding({ left: 10, right: 10, top: 10, bottom: 10 })
       .backgroundColor(AppColors.BG_TERMINAL_BAR)
+
+      if (!this.isConnected && this.lastConnectError !== '') {
+        Row({ space: 6 }) {
+          Text(this.lastConnectError)
+            .layoutWeight(1)
+            .fontSize(11)
+            .fontColor(AppColors.DANGER)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Button('重连')
+            .height(28)
+            .fontSize(11)
+            .backgroundColor(AppColors.DANGER)
+            .fontColor(Color.White)
+            .onClick(() => {
+              this.connectHost(false);
+            })
+          Button('切沙箱演练')
+            .height(28)
+            .fontSize(11)
+            .backgroundColor(this.palette().primaryLight)
+            .fontColor(this.palette().primary)
+            .onClick(() => {
+              this.connectHost(true);
+            })
+        }
+        .width('100%')
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .backgroundColor(this.palette().dangerBg)
+      }
 
       if (isWideScreen(this.currentBreakpoint)) {
         // Tablet Split View: Terminal Left + AI Copilot Sidebar Right
@@ -416,40 +452,53 @@ struct TerminalPage {
       .width('100%')
       .backgroundColor('#162033')
 
-      Row({ space: 6 }) {
-        this.KeyChip('^C', () => {
-          this.transport.sendRaw('\x03');
-        })
-        this.KeyChip('Tab补全', async () => {
-          const completed: string = await this.transport.autocomplete(this.cmdInput);
-          if (completed !== '' && completed !== this.cmdInput) {
-            this.cmdInput = completed;
-          }
-        })
-        this.KeyChip('↑上条', () => {
-          this.stepHistory(-1);
-        })
-        this.KeyChip('↓下条', () => {
-          this.stepHistory(1);
-        })
-        this.KeyChip('复制输出', () => {
-          const tail: TerminalLine[] = this.lines.slice(-15);
-          const textArr: string[] = [];
-          for (let i = 0; i < tail.length; i++) {
-            textArr.push(tail[i].text);
-          }
-          if (this.pendingLine !== null) {
-            textArr.push(this.pendingLine.text);
-          }
-          copyToClipboard(textArr.join('\n'), '已复制最近 15 行终端输出');
-        })
-        this.KeyChip('清屏', () => {
-          this.lines = [];
-          this.pendingLine = null;
-        })
+      Scroll() {
+        Row({ space: 6 }) {
+          this.KeyChip('^C', () => {
+            this.transport.sendRaw('\x03');
+          })
+          this.KeyChip('Tab补全', async () => {
+            const completed: string = await this.transport.autocomplete(this.cmdInput);
+            if (completed !== '' && completed !== this.cmdInput) {
+              this.cmdInput = completed;
+            }
+          })
+          this.KeyChip('↑', () => {
+            this.stepHistory(-1);
+          })
+          this.KeyChip('↓', () => {
+            this.stepHistory(1);
+          })
+          this.KeyChip('|', () => {
+            this.cmdInput = `${this.cmdInput} | `;
+          })
+          this.KeyChip('&&', () => {
+            this.cmdInput = `${this.cmdInput} && `;
+          })
+          this.KeyChip('sudo ', () => {
+            this.cmdInput = `${this.cmdInput}sudo `;
+          })
+          this.KeyChip('复制输出', () => {
+            const tail: TerminalLine[] = this.lines.slice(-15);
+            const textArr: string[] = [];
+            for (let i = 0; i < tail.length; i++) {
+              textArr.push(tail[i].text);
+            }
+            if (this.pendingLine !== null) {
+              textArr.push(this.pendingLine.text);
+            }
+            copyToClipboard(textArr.join('\n'), '已复制最近 15 行终端输出');
+          })
+          this.KeyChip('清屏', () => {
+            this.lines = [];
+            this.pendingLine = null;
+          })
+        }
+        .padding({ left: 10, right: 10, top: 4, bottom: 6 })
       }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
       .width('100%')
-      .padding({ left: 10, right: 10, top: 4, bottom: 6 })
       .backgroundColor('#162033')
 
       Row({ space: 8 }) {
@@ -518,6 +567,7 @@ struct TerminalPage {
           .height(36)
           .fontSize(12)
           .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
           .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.aiPrompt = val;
@@ -617,11 +667,11 @@ struct TerminalPage {
   @Builder
   KeyChip(label: string, handler: () => void) {
     Text(label)
-      .layoutWeight(1)
       .textAlign(TextAlign.Center)
       .fontSize(11)
+      .fontFamily('monospace')
       .fontColor(AppColors.TEXT_TERMINAL)
-      .padding({ top: 5, bottom: 5 })
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
       .backgroundColor('#1E293B')
       .borderRadius(6)
       .onClick(() => {
