@@ -4,7 +4,7 @@ import { RdbHelper } from './RdbHelper';
 
 export class ToolHistoryDao {
   private static parseToolType(val: string): ToolType {
-    if (val === 'probe' || val === 'chmod' || val === 'cron' || val === 'cidr' || val === 'hash') {
+    if (val === 'probe' || val === 'chmod' || val === 'cron' || val === 'cidr' || val === 'hash' || val === 'base') {
       return val;
     }
     return 'probe';

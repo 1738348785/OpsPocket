@@ -1,5 +1,5 @@
 import { router } from '@kit.ArkUI';
-import { AppColors } from '../../common/Constants';
+import { AppColors, CARD_SHADOW } from '../../common/Constants';
 import { showToast } from '../../common/Utils';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { ModelProfileItem } from '../../model/AgentModel';
@@ -30,18 +30,26 @@ struct ModelConfigPage {
     this.bridgeToken = await prefs.getBridgeToken();
   }
 
-  private openEditModel(target: ModelProfileItem): void {
+  private openModelDialog(target: ModelProfileItem, isCreate: boolean): void {
     this.dialogController = new CustomDialogController({
       builder: ModelProfileDialog({
+        isCreate: isCreate,
         initialModel: target,
-        onConfirm: async (updated: ModelProfileItem) => {
+        onConfirm: async (saved: ModelProfileItem) => {
           const nextList: ModelProfileItem[] = [];
-          for (let i = 0; i < this.models.length; i++) {
-            nextList.push(this.models[i].id === updated.id ? updated : this.models[i]);
+          if (isCreate) {
+            for (let i = 0; i < this.models.length; i++) {
+              nextList.push(this.models[i]);
+            }
+            nextList.push(saved);
+          } else {
+            for (let i = 0; i < this.models.length; i++) {
+              nextList.push(this.models[i].id === saved.id ? saved : this.models[i]);
+            }
           }
           await PrefsHelper.getInstance().saveModels(nextList);
           this.models = nextList;
-          showToast('模型配置已保存到 Preferences');
+          showToast(isCreate ? '已新增自定义模型' : '模型配置已保存到 Preferences');
         }
       }),
       autoCancel: true
@@ -66,6 +74,23 @@ struct ModelConfigPage {
           .fontWeight(FontWeight.Bold)
           .fontColor(AppColors.TEXT_PRIMARY)
           .layoutWeight(1)
+
+        Button('+ 模型')
+          .height(34)
+          .fontSize(12)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .onClick(() => {
+            this.openModelDialog({
+              id: '',
+              name: '',
+              provider: 'OpenAI Compatible',
+              baseUrl: 'https://api.openai.com/v1',
+              apiKey: '',
+              modelName: '',
+              temperature: 0.3
+            }, true);
+          })
       }
       .width('100%')
       .padding({ left: 14, right: 14, top: 12, bottom: 10 })
@@ -112,6 +137,7 @@ struct ModelConfigPage {
           .padding(14)
           .backgroundColor(AppColors.BG_CARD)
           .borderRadius(12)
+          .shadow(CARD_SHADOW)
           .alignItems(HorizontalAlign.Start)
 
           // Model Profiles Section
@@ -139,7 +165,7 @@ struct ModelConfigPage {
                 }
               }
 
-              Text(`${item.provider} · ${item.modelName}`)
+              Text(`${item.provider} · ${item.modelName} · temp=${item.temperature}`)
                 .fontSize(12)
                 .fontColor(AppColors.TEXT_SECONDARY)
               Text(item.baseUrl)
@@ -150,8 +176,8 @@ struct ModelConfigPage {
                 .fontSize(11)
                 .fontColor(item.apiKey.trim() === '' ? AppColors.WARNING : AppColors.SUCCESS)
 
-              Row({ space: 8 }) {
-                Button(this.activeModelId === item.id ? '已选用' : '设为主模型')
+              Row({ space: 6 }) {
+                Button(this.activeModelId === item.id ? '已选用' : '启用')
                   .layoutWeight(1)
                   .height(34)
                   .fontSize(12)
@@ -164,13 +190,13 @@ struct ModelConfigPage {
                     showToast(`已切换主模型为 ${item.name}`);
                   })
 
-                Button('编辑 Key')
+                Button('编辑')
                   .height(34)
                   .fontSize(12)
                   .backgroundColor(AppColors.PRIMARY_LIGHT)
                   .fontColor(AppColors.PRIMARY)
                   .onClick(() => {
-                    this.openEditModel(item);
+                    this.openModelDialog(item, false);
                   })
 
                 Button(this.isTesting ? '测试中' : '测连通')
@@ -187,14 +213,34 @@ struct ModelConfigPage {
                     this.testResult = `${item.name}: ${msg}`;
                     showToast(msg);
                   })
+
+                if (this.models.length > 1 && this.activeModelId !== item.id) {
+                  Button('删')
+                    .height(34)
+                    .fontSize(12)
+                    .backgroundColor(AppColors.DANGER_BG)
+                    .fontColor(AppColors.DANGER)
+                    .onClick(async () => {
+                      const remaining: ModelProfileItem[] = [];
+                      for (let i = 0; i < this.models.length; i++) {
+                        if (this.models[i].id !== item.id) {
+                          remaining.push(this.models[i]);
+                        }
+                      }
+                      await PrefsHelper.getInstance().saveModels(remaining);
+                      this.models = remaining;
+                      showToast(`已删除 ${item.name}`);
+                    })
+                }
               }
             }
             .width('100%')
             .padding(14)
             .backgroundColor(AppColors.BG_CARD)
             .borderRadius(12)
+            .shadow(CARD_SHADOW)
             .alignItems(HorizontalAlign.Start)
-          }, (item: ModelProfileItem) => `${item.id}_${item.apiKey}_${item.baseUrl}`)
+          }, (item: ModelProfileItem) => `${item.id}_${item.name}_${item.apiKey}_${item.baseUrl}_${item.temperature}`)
 
           if (this.testResult !== '') {
             Text(this.testResult)

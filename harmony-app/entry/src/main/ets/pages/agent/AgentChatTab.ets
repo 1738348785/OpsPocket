@@ -1,17 +1,25 @@
 import { router } from '@kit.ArkUI';
-import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
+import { AppColors, CARD_SHADOW, Routes, TerminalRouteParams } from '../../common/Constants';
 import { copyToClipboard, formatShortTime, isDangerousCommand, showToast } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
-import { ChatMessageItem, ModelProfileItem, ToolCallRecord } from '../../model/AgentModel';
+import { ChatMessageItem, ChatSessionSummary, ModelProfileItem, ToolCallRecord } from '../../model/AgentModel';
 import { AgentReply, AgentService } from '../../services/AgentService';
 import { DangerCommandDialog } from '../../components/EditConfirmDialog';
+
+interface ContentBlock {
+  isCode: boolean;
+  text: string;
+}
 
 @Component
 export struct AgentChatTab {
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
+  @State currentSessionId: string = 'default';
+  @State sessions: ChatSessionSummary[] = [];
   @State messages: ChatMessageItem[] = [];
+  @State expandedToolKeys: string[] = [];
   @State inputText: string = '';
   @State isSending: boolean = false;
   @State lastError: string = '';
@@ -23,9 +31,9 @@ export struct AgentChatTab {
   private dangerDialog: CustomDialogController | null = null;
   private readonly quickPrompts: string[] = [
     '帮我查看当前有哪些主机和沙箱',
+    '有哪些未解决的排查中故障？',
     '分析一下 Nginx 502 和磁盘 98% 怎么排查',
-    '帮我查一下端口占用的命令',
-    '把刚才的问题记录到排错日志'
+    '把刚才的问题归档到排错日志'
   ];
 
   aboutToAppear(): void {
@@ -44,12 +52,30 @@ export struct AgentChatTab {
       this.activeModelName = model.name;
     }
     this.runModeLabel = (mode === 'live' && model !== null && model.apiKey.trim() !== '')
-      ? '云端 Tool Calling'
+      ? '云端多轮 Tool Calling'
       : '离线演示引擎';
-    this.messages = await ChatDao.queryMessages('default', 100);
+    this.sessions = await ChatDao.listSessions();
+    this.messages = await ChatDao.queryMessages(this.currentSessionId, 120);
     setTimeout(() => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 50);
+  }
+
+  private async createNewSession(): Promise<void> {
+    const num: number = this.sessions.length + 1;
+    const newId: string = `会话-${num}`;
+    this.currentSessionId = newId;
+    await ChatDao.insert({
+      id: 0,
+      sessionId: newId,
+      role: 'assistant',
+      content: `已开启新会话「${newId}」。支持多轮上下文追问、本地主机/排错工具调用与一键命令执行。`,
+      toolCallsJson: '[]',
+      suggestedCommand: '',
+      createdAt: Date.now()
+    });
+    await this.loadState();
+    showToast(`已切换到 ${newId}`);
   }
 
   private parseToolCalls(raw: string): ToolCallRecord[] {
@@ -64,6 +90,57 @@ export struct AgentChatTab {
     }
   }
 
+  private isToolExpanded(key: string): boolean {
+    return this.expandedToolKeys.includes(key);
+  }
+
+  private toggleToolExpanded(key: string): void {
+    const next: string[] = [];
+    let removed: boolean = false;
+    for (let i = 0; i < this.expandedToolKeys.length; i++) {
+      if (this.expandedToolKeys[i] === key) {
+        removed = true;
+      } else {
+        next.push(this.expandedToolKeys[i]);
+      }
+    }
+    if (!removed) {
+      next.push(key);
+    }
+    this.expandedToolKeys = next;
+  }
+
+  private splitContentBlocks(raw: string): ContentBlock[] {
+    const blocks: ContentBlock[] = [];
+    const fenceRegex: RegExp = /```(?:[a-zA-Z0-9_-]+)?\s*\n([\s\S]*?)```/g;
+    let lastIndex: number = 0;
+    let match: RegExpExecArray | null = fenceRegex.exec(raw);
+    while (match !== null) {
+      if (match.index > lastIndex) {
+        const prose: string = raw.substring(lastIndex, match.index).trim();
+        if (prose !== '') {
+          blocks.push({ isCode: false, text: prose });
+        }
+      }
+      const codeBody: string = match[1].trim();
+      if (codeBody !== '') {
+        blocks.push({ isCode: true, text: codeBody });
+      }
+      lastIndex = match.index + match[0].length;
+      match = fenceRegex.exec(raw);
+    }
+    if (lastIndex < raw.length) {
+      const tailProse: string = raw.substring(lastIndex).trim();
+      if (tailProse !== '') {
+        blocks.push({ isCode: false, text: tailProse });
+      }
+    }
+    if (blocks.length === 0) {
+      blocks.push({ isCode: false, text: raw });
+    }
+    return blocks;
+  }
+
   private async sendPrompt(textOverride?: string): Promise<void> {
     const prompt: string = (textOverride !== undefined ? textOverride : this.inputText).trim();
     if (prompt === '' || this.isSending) {
@@ -76,9 +153,10 @@ export struct AgentChatTab {
       this.inputText = '';
     }
 
+    const prevHistory: ChatMessageItem[] = await ChatDao.getRecentMessages(this.currentSessionId, 10);
     const userMsg: ChatMessageItem = {
       id: 0,
-      sessionId: 'default',
+      sessionId: this.currentSessionId,
       role: 'user',
       content: prompt,
       toolCallsJson: '[]',
@@ -86,12 +164,12 @@ export struct AgentChatTab {
       createdAt: Date.now()
     };
     await ChatDao.insert(userMsg);
-    this.messages = await ChatDao.queryMessages('default', 100);
+    this.messages = await ChatDao.queryMessages(this.currentSessionId, 120);
     setTimeout(() => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 40);
 
-    const reply: AgentReply = await AgentService.askAgent(prompt);
+    const reply: AgentReply = await AgentService.askAgent(prompt, '', prevHistory);
     this.isSending = false;
     if (!reply.ok) {
       this.lastError = reply.errorMessage;
@@ -100,7 +178,7 @@ export struct AgentChatTab {
 
     const aiMsg: ChatMessageItem = {
       id: 0,
-      sessionId: 'default',
+      sessionId: this.currentSessionId,
       role: 'assistant',
       content: reply.content,
       toolCallsJson: JSON.stringify(reply.toolCalls),
@@ -108,7 +186,8 @@ export struct AgentChatTab {
       createdAt: Date.now()
     };
     await ChatDao.insert(aiMsg);
-    this.messages = await ChatDao.queryMessages('default', 100);
+    this.sessions = await ChatDao.listSessions();
+    this.messages = await ChatDao.queryMessages(this.currentSessionId, 120);
     setTimeout(() => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 40);
@@ -172,12 +251,12 @@ export struct AgentChatTab {
           .backgroundColor(AppColors.BG_PAGE)
           .fontColor(AppColors.TEXT_SECONDARY)
           .onClick(async () => {
-            await ChatDao.clearSession('default');
+            await ChatDao.clearSession(this.currentSessionId);
             await ChatDao.insert({
               id: 0,
-              sessionId: 'default',
+              sessionId: this.currentSessionId,
               role: 'assistant',
-              content: '会话已重置。请告诉我你想排查的服务器故障或需要的运维操作。',
+              content: '当前会话已清空。请告诉我你想排查的服务器故障或需要的运维操作。',
               toolCallsJson: '[]',
               suggestedCommand: '',
               createdAt: Date.now()
@@ -190,14 +269,47 @@ export struct AgentChatTab {
       .padding({ left: 16, right: 16, top: 14, bottom: 10 })
       .backgroundColor(AppColors.BG_CARD)
 
+      // Multi-Session Switcher Bar
+      Scroll() {
+        Row({ space: 8 }) {
+          Text('+ 新会话')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .borderRadius(14)
+            .backgroundColor(AppColors.PRIMARY_LIGHT)
+            .fontColor(AppColors.PRIMARY)
+            .onClick(() => {
+              this.createNewSession();
+            })
+
+          ForEach(this.sessions, (sess: ChatSessionSummary) => {
+            Text(`${sess.title} (${sess.messageCount})`)
+              .fontSize(12)
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(14)
+              .backgroundColor(this.currentSessionId === sess.sessionId ? AppColors.PRIMARY : AppColors.BG_CARD)
+              .fontColor(this.currentSessionId === sess.sessionId ? Color.White : AppColors.TEXT_SECONDARY)
+              .onClick(() => {
+                this.currentSessionId = sess.sessionId;
+                this.loadState();
+              })
+          }, (sess: ChatSessionSummary) => `${sess.sessionId}_${sess.messageCount}`)
+        }
+        .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
+
       // Quick Prompts
       Scroll() {
         Row({ space: 8 }) {
           ForEach(this.quickPrompts, (qp: string) => {
             Text(qp)
-              .fontSize(12)
-              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-              .borderRadius(14)
+              .fontSize(11)
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(12)
               .backgroundColor(AppColors.BG_CARD)
               .fontColor(AppColors.TEXT_SECONDARY)
               .onClick(() => {
@@ -205,7 +317,7 @@ export struct AgentChatTab {
               })
           }, (qp: string) => qp)
         }
-        .padding({ left: 14, right: 14, top: 8, bottom: 6 })
+        .padding({ left: 14, right: 14, top: 4, bottom: 6 })
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
@@ -215,7 +327,7 @@ export struct AgentChatTab {
       List({ space: 10, scroller: this.scroller }) {
         ForEach(this.messages, (msg: ChatMessageItem) => {
           ListItem() {
-            Column({ space: 6 }) {
+            Column({ space: 8 }) {
               Row() {
                 Text(msg.role === 'user' ? '我' : 'OpsPocket Agent')
                   .fontSize(11)
@@ -228,11 +340,11 @@ export struct AgentChatTab {
               }
               .width('100%')
 
-              // Tool Calling Cards
+              // Collapsible Tool Calling Cards
               ForEach(this.parseToolCalls(msg.toolCallsJson), (tc: ToolCallRecord, idx: number) => {
                 Column({ space: 4 }) {
                   Row({ space: 6 }) {
-                    Text('TOOL CALL')
+                    Text('TOOL')
                       .fontSize(10)
                       .fontWeight(FontWeight.Bold)
                       .padding({ left: 6, right: 6, top: 2, bottom: 2 })
@@ -246,26 +358,56 @@ export struct AgentChatTab {
                       .layoutWeight(1)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(this.isToolExpanded(`${msg.id}_tc_${idx}`) ? '收起 ▲' : '详情 ▼')
+                      .fontSize(10)
+                      .fontColor(AppColors.PRIMARY)
                   }
-                  Text(tc.resultSummary)
-                    .fontSize(11)
-                    .fontFamily('monospace')
-                    .fontColor(AppColors.TEXT_SECONDARY)
-                    .maxLines(4)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (this.isToolExpanded(`${msg.id}_tc_${idx}`)) {
+                    Text(tc.resultSummary)
+                      .fontSize(11)
+                      .fontFamily('monospace')
+                      .fontColor(AppColors.TEXT_SECONDARY)
+                  }
                 }
                 .width('100%')
                 .padding(8)
                 .backgroundColor(AppColors.BG_PAGE)
                 .borderRadius(8)
                 .alignItems(HorizontalAlign.Start)
+                .onClick(() => {
+                  this.toggleToolExpanded(`${msg.id}_tc_${idx}`);
+                })
               }, (tc: ToolCallRecord, idx: number) => `${msg.id}_tc_${idx}`)
 
-              Text(msg.content)
-                .width('100%')
-                .fontSize(14)
-                .lineHeight(20)
-                .fontColor(AppColors.TEXT_PRIMARY)
+              // Prose & Markdown Code Blocks
+              ForEach(this.splitContentBlocks(msg.content), (blk: ContentBlock, bIdx: number) => {
+                if (blk.isCode) {
+                  Column({ space: 4 }) {
+                    Text(blk.text)
+                      .width('100%')
+                      .fontSize(12)
+                      .fontFamily('monospace')
+                      .fontColor(AppColors.TEXT_TERMINAL_GREEN)
+                    Text('点击复制代码片段')
+                      .fontSize(10)
+                      .fontColor(AppColors.TEXT_MUTED)
+                  }
+                  .width('100%')
+                  .padding(10)
+                  .backgroundColor(AppColors.BG_TERMINAL)
+                  .borderRadius(8)
+                  .alignItems(HorizontalAlign.Start)
+                  .onClick(() => {
+                    copyToClipboard(blk.text, '已复制代码片段');
+                  })
+                } else {
+                  Text(blk.text)
+                    .width('100%')
+                    .fontSize(14)
+                    .lineHeight(20)
+                    .fontColor(AppColors.TEXT_PRIMARY)
+                }
+              }, (blk: ContentBlock, bIdx: number) => `${msg.id}_blk_${bIdx}`)
 
               if (msg.suggestedCommand !== '') {
                 Column({ space: 6 }) {
@@ -305,6 +447,7 @@ export struct AgentChatTab {
             .padding(12)
             .backgroundColor(msg.role === 'user' ? '#EEF4FF' : AppColors.BG_CARD)
             .borderRadius(12)
+            .shadow(CARD_SHADOW)
             .alignItems(HorizontalAlign.Start)
           }
         }, (msg: ChatMessageItem) => `${msg.id}_${msg.createdAt}`)

@@ -35,7 +35,23 @@ export class Routes {
 export interface TerminalRouteParams {
   hostId?: number;
   initialCommand?: string;
+  diagnoseFilePath?: string;
+  diagnoseContent?: string;
 }
+
+export interface CardShadowOptions {
+  radius: number;
+  color: string;
+  offsetX: number;
+  offsetY: number;
+}
+
+export const CARD_SHADOW: CardShadowOptions = {
+  radius: 10,
+  color: '#0D0F172A',
+  offsetX: 0,
+  offsetY: 2
+};
 
 export interface SftpRouteParams {
   hostId?: number;
@@ -62,9 +78,11 @@ export const QUICK_COMMANDS: string[] = [
   'df -h',
   'free -m',
   'ps aux',
+  'ss -tulpn',
   'docker ps',
   'systemctl status nginx',
   'cat /var/log/nginx/error.log',
+  'uname -a',
   'clear'
 ];
 

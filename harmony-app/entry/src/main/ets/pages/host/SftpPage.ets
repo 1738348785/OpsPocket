@@ -1,5 +1,5 @@
 import { router } from '@kit.ArkUI';
-import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
+import { AppColors, CARD_SHADOW, Routes, TerminalRouteParams } from '../../common/Constants';
 import { delayMs, formatBytes, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
@@ -9,10 +9,21 @@ import { ITerminalTransport } from '../../services/ITerminalTransport';
 import { MockShellTransport } from '../../services/MockShellTransport';
 import { WsSshTransport } from '../../services/WsSshTransport';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
-import { MkdirDialog, TextFileEditDialog } from '../../components/EditConfirmDialog';
+import {
+  ChmodPathDialog,
+  MkdirDialog,
+  NewFileDialog,
+  RenamePathDialog,
+  TextFileEditDialog
+} from '../../components/EditConfirmDialog';
 
 interface SftpParams {
   hostId?: number;
+}
+
+interface BreadcrumbSegment {
+  label: string;
+  targetPath: string;
 }
 
 @Entry
@@ -30,6 +41,9 @@ struct SftpPage {
   private transport: ITerminalTransport = new MockShellTransport();
   private fileEditDialog: CustomDialogController | null = null;
   private mkdirDialog: CustomDialogController | null = null;
+  private newFileDialog: CustomDialogController | null = null;
+  private renameDialog: CustomDialogController | null = null;
+  private chmodDialog: CustomDialogController | null = null;
 
   async aboutToAppear(): Promise<void> {
     const rawParams: Object | undefined = router.getParams();
@@ -83,6 +97,23 @@ struct SftpPage {
     }
   }
 
+  private getBreadcrumbs(): BreadcrumbSegment[] {
+    const segs: BreadcrumbSegment[] = [{ label: '/', targetPath: '/' }];
+    if (this.currentPath === '/') {
+      return segs;
+    }
+    const parts: string[] = this.currentPath.split('/');
+    let acc: string = '';
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i] === '') {
+        continue;
+      }
+      acc += `/${parts[i]}`;
+      segs.push({ label: parts[i], targetPath: acc });
+    }
+    return segs;
+  }
+
   private getFilteredFiles(): RemoteFileItem[] {
     const kw: string = this.filterText.trim().toLowerCase();
     if (kw === '') {
@@ -106,6 +137,38 @@ struct SftpPage {
     this.loadDirectory();
   }
 
+  private openTextEditor(path: string, name: string, content: string): void {
+    this.fileEditDialog = new CustomDialogController({
+      builder: TextFileEditDialog({
+        filePath: path,
+        initialContent: content,
+        onSave: async (newContent: string) => {
+          const saveRes: SftpActionResult = await this.transport.writeFile(this.host, path, newContent);
+          if (saveRes.ok) {
+            showToast('文件已保存写回远程路径');
+            await this.loadDirectory();
+          } else {
+            showToast(`保存失败: ${saveRes.error}`);
+          }
+        },
+        onDiagnose: (diagContent: string) => {
+          const routeParams: TerminalRouteParams = {
+            hostId: this.host.id,
+            diagnoseFilePath: path,
+            diagnoseContent: diagContent
+          };
+          router.pushUrl({
+            url: Routes.TERMINAL,
+            params: routeParams
+          });
+          showToast(`已将 ${name} 发往 AI 诊断`);
+        }
+      }),
+      autoCancel: true
+    });
+    this.fileEditDialog.open();
+  }
+
   private async openFile(item: RemoteFileItem): Promise<void> {
     if (item.isDir) {
       this.currentPath = item.path;
@@ -121,34 +184,7 @@ struct SftpPage {
       showToast(readRes.error);
       return;
     }
-    this.fileEditDialog = new CustomDialogController({
-      builder: TextFileEditDialog({
-        filePath: item.path,
-        initialContent: readRes.content,
-        onSave: async (newContent: string) => {
-          const saveRes: SftpActionResult = await this.transport.writeFile(this.host, item.path, newContent);
-          if (saveRes.ok) {
-            showToast('文件已保存写回远程路径');
-            await this.loadDirectory();
-          } else {
-            showToast(`保存失败: ${saveRes.error}`);
-          }
-        },
-        onDiagnose: (content: string) => {
-          const routeParams: TerminalRouteParams = {
-            hostId: this.host.id,
-            initialCommand: `cat ${item.path}`
-          };
-          router.pushUrl({
-            url: Routes.TERMINAL,
-            params: routeParams
-          });
-          showToast(`已载入 ${item.name}（${content.length} 字符）供排查`);
-        }
-      }),
-      autoCancel: true
-    });
-    this.fileEditDialog.open();
+    this.openTextEditor(item.path, item.name, readRes.content);
   }
 
   private openMkdirDialog(): void {
@@ -170,10 +206,68 @@ struct SftpPage {
     this.mkdirDialog.open();
   }
 
+  private openNewFileDialog(): void {
+    this.newFileDialog = new CustomDialogController({
+      builder: NewFileDialog({
+        onConfirm: async (fileName: string) => {
+          const target: string = this.currentPath === '/' ? `/${fileName}` : `${this.currentPath}/${fileName}`;
+          const res: SftpActionResult = await this.transport.writeFile(this.host, target, '');
+          if (res.ok) {
+            await this.loadDirectory();
+            this.openTextEditor(target, fileName, '');
+          } else {
+            showToast(res.error);
+          }
+        }
+      }),
+      autoCancel: true
+    });
+    this.newFileDialog.open();
+  }
+
+  private openRenameDialog(item: RemoteFileItem): void {
+    this.renameDialog = new CustomDialogController({
+      builder: RenamePathDialog({
+        initialName: item.name,
+        onConfirm: async (newName: string) => {
+          const newPath: string = this.currentPath === '/' ? `/${newName}` : `${this.currentPath}/${newName}`;
+          const res: SftpActionResult = await this.transport.renamePath(this.host, item.path, newPath);
+          if (res.ok) {
+            showToast(`已重命名为 ${newName}`);
+            await this.loadDirectory();
+          } else {
+            showToast(res.error);
+          }
+        }
+      }),
+      autoCancel: true
+    });
+    this.renameDialog.open();
+  }
+
+  private openChmodDialog(item: RemoteFileItem): void {
+    this.chmodDialog = new CustomDialogController({
+      builder: ChmodPathDialog({
+        targetName: item.name,
+        onConfirm: async (octalMode: string) => {
+          const res: SftpActionResult = await this.transport.chmodPath(this.host, item.path, octalMode);
+          if (res.ok) {
+            showToast(`已将 ${item.name} 权限设为 ${octalMode}`);
+            await this.loadDirectory();
+          } else {
+            showToast(res.error);
+          }
+        }
+      }),
+      autoCancel: true
+    });
+    this.chmodDialog.open();
+  }
+
   build() {
     Column() {
       // Top Navigation Bar
-      Row({ space: 8 }) {
+      Row({ space: 6 }) {
         Button('返回')
           .height(34)
           .fontSize(12)
@@ -197,9 +291,18 @@ struct SftpPage {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Button('新建目录')
-          .height(34)
-          .fontSize(12)
+        Button('+ 文件')
+          .height(32)
+          .fontSize(11)
+          .backgroundColor(AppColors.PRIMARY_LIGHT)
+          .fontColor(AppColors.PRIMARY)
+          .onClick(() => {
+            this.openNewFileDialog();
+          })
+
+        Button('+ 目录')
+          .height(32)
+          .fontSize(11)
           .backgroundColor(AppColors.PRIMARY)
           .fontColor(Color.White)
           .onClick(() => {
@@ -207,15 +310,15 @@ struct SftpPage {
           })
       }
       .width('100%')
-      .padding({ left: 14, right: 14, top: 12, bottom: 10 })
+      .padding({ left: 12, right: 12, top: 12, bottom: 10 })
       .backgroundColor(AppColors.BG_CARD)
 
-      // Path Breadcrumb & Filter
+      // Clickable Breadcrumb & Filter
       Column({ space: 8 }) {
-        Row({ space: 8 }) {
+        Row({ space: 6 }) {
           Button('上级')
             .height(32)
-            .fontSize(12)
+            .fontSize(11)
             .enabled(this.currentPath !== '/')
             .backgroundColor(AppColors.BG_CARD)
             .fontColor(AppColors.TEXT_PRIMARY)
@@ -223,26 +326,31 @@ struct SftpPage {
               this.goParentDir();
             })
 
-          Text(this.currentPath)
-            .layoutWeight(1)
-            .fontSize(13)
-            .fontFamily('monospace')
-            .fontColor(AppColors.CYAN)
-            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-            .backgroundColor(AppColors.BG_CARD)
-            .borderRadius(8)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-          Button('/')
-            .height(32)
-            .fontSize(12)
-            .backgroundColor(AppColors.BG_CARD)
-            .fontColor(AppColors.TEXT_SECONDARY)
-            .onClick(() => {
-              this.currentPath = '/';
-              this.loadDirectory();
-            })
+          Scroll() {
+            Row({ space: 4 }) {
+              ForEach(this.getBreadcrumbs(), (seg: BreadcrumbSegment, idx: number) => {
+                Row({ space: 4 }) {
+                  if (idx > 0) {
+                    Text('›').fontSize(12).fontColor(AppColors.TEXT_MUTED)
+                  }
+                  Text(seg.label)
+                    .fontSize(12)
+                    .fontFamily('monospace')
+                    .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                    .borderRadius(6)
+                    .backgroundColor(seg.targetPath === this.currentPath ? AppColors.PRIMARY_LIGHT : AppColors.BG_CARD)
+                    .fontColor(seg.targetPath === this.currentPath ? AppColors.PRIMARY : AppColors.TEXT_SECONDARY)
+                    .onClick(() => {
+                      this.currentPath = seg.targetPath;
+                      this.loadDirectory();
+                    })
+                }
+              }, (seg: BreadcrumbSegment) => seg.targetPath)
+            }
+          }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .layoutWeight(1)
         }
 
         TextInput({ placeholder: '过滤当前目录文件名...', text: this.filterText })
@@ -270,7 +378,7 @@ struct SftpPage {
               ListItem() {
                 EmptyStateView({
                   title: this.filterText.trim() !== '' ? '未找到匹配文件' : '当前目录为空',
-                  subtitle: this.filterText.trim() !== '' ? '尝试清空过滤关键词' : '可以新建目录或在终端写入文件',
+                  subtitle: this.filterText.trim() !== '' ? '尝试清空过滤关键词' : '可以新建文件、新建目录或在终端写入文件',
                   actionLabel: this.filterText.trim() !== '' ? '清空过滤' : '',
                   onAction: () => {
                     this.filterText = '';
@@ -284,54 +392,89 @@ struct SftpPage {
             List({ space: 8 }) {
               ForEach(this.getFilteredFiles(), (item: RemoteFileItem) => {
                 ListItem() {
-                  Row({ space: 10 }) {
-                    Text(item.isDir ? 'DIR' : 'FILE')
-                      .fontSize(10)
-                      .fontWeight(FontWeight.Bold)
-                      .width(38)
-                      .height(26)
-                      .textAlign(TextAlign.Center)
-                      .borderRadius(6)
-                      .backgroundColor(item.isDir ? AppColors.WARNING_BG : AppColors.PRIMARY_LIGHT)
-                      .fontColor(item.isDir ? AppColors.WARNING : AppColors.PRIMARY)
+                  Column({ space: 8 }) {
+                    Row({ space: 10 }) {
+                      Text(item.isDir ? 'DIR' : 'FILE')
+                        .fontSize(10)
+                        .fontWeight(FontWeight.Bold)
+                        .width(38)
+                        .height(26)
+                        .textAlign(TextAlign.Center)
+                        .borderRadius(6)
+                        .backgroundColor(item.isDir ? AppColors.WARNING_BG : AppColors.PRIMARY_LIGHT)
+                        .fontColor(item.isDir ? AppColors.WARNING : AppColors.PRIMARY)
 
-                    Column({ space: 2 }) {
-                      Text(item.name)
-                        .fontSize(14)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(AppColors.TEXT_PRIMARY)
-                      Text(`${item.permissions}  ·  ${item.isDir ? '目录' : formatBytes(item.size)}`)
-                        .fontSize(11)
-                        .fontFamily('monospace')
-                        .fontColor(AppColors.TEXT_MUTED)
+                      Column({ space: 2 }) {
+                        Text(item.name)
+                          .fontSize(14)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(AppColors.TEXT_PRIMARY)
+                        Text(`${item.permissions}  ·  ${item.isDir ? '目录' : formatBytes(item.size)}`)
+                          .fontSize(11)
+                          .fontFamily('monospace')
+                          .fontColor(AppColors.TEXT_MUTED)
+                      }
+                      .alignItems(HorizontalAlign.Start)
+                      .layoutWeight(1)
                     }
-                    .alignItems(HorizontalAlign.Start)
-                    .layoutWeight(1)
+                    .width('100%')
+                    .onClick(() => {
+                      this.openFile(item);
+                    })
 
-                    Button('删除')
-                      .height(30)
-                      .fontSize(11)
-                      .backgroundColor(AppColors.DANGER_BG)
-                      .fontColor(AppColors.DANGER)
-                      .onClick(async () => {
-                        const delRes: SftpActionResult = await this.transport.deletePath(this.host, item.path);
-                        if (delRes.ok) {
-                          showToast(`已删除 ${item.name}`);
-                          await this.loadDirectory();
-                        } else {
-                          showToast(delRes.error);
-                        }
-                      })
+                    Row({ space: 8 }) {
+                      Button(item.isDir ? '进入目录' : '查看/编辑')
+                        .layoutWeight(1)
+                        .height(30)
+                        .fontSize(11)
+                        .backgroundColor(AppColors.PRIMARY_LIGHT)
+                        .fontColor(AppColors.PRIMARY)
+                        .onClick(() => {
+                          this.openFile(item);
+                        })
+
+                      Button('改名')
+                        .height(30)
+                        .fontSize(11)
+                        .backgroundColor(AppColors.BG_PAGE)
+                        .fontColor(AppColors.TEXT_PRIMARY)
+                        .onClick(() => {
+                          this.openRenameDialog(item);
+                        })
+
+                      Button('权限')
+                        .height(30)
+                        .fontSize(11)
+                        .backgroundColor(AppColors.BG_PAGE)
+                        .fontColor(AppColors.TEXT_PRIMARY)
+                        .onClick(() => {
+                          this.openChmodDialog(item);
+                        })
+
+                      Button('删除')
+                        .height(30)
+                        .fontSize(11)
+                        .backgroundColor(AppColors.DANGER_BG)
+                        .fontColor(AppColors.DANGER)
+                        .onClick(async () => {
+                          const delRes: SftpActionResult = await this.transport.deletePath(this.host, item.path);
+                          if (delRes.ok) {
+                            showToast(`已删除 ${item.name}`);
+                            await this.loadDirectory();
+                          } else {
+                            showToast(delRes.error);
+                          }
+                        })
+                    }
+                    .width('100%')
                   }
                   .width('100%')
                   .padding(12)
                   .backgroundColor(AppColors.BG_CARD)
-                  .borderRadius(10)
-                  .onClick(() => {
-                    this.openFile(item);
-                  })
+                  .borderRadius(12)
+                  .shadow(CARD_SHADOW)
                 }
-              }, (item: RemoteFileItem) => `${item.path}_${item.size}_${item.modifiedAt}`)
+              }, (item: RemoteFileItem) => `${item.path}_${item.size}_${item.permissions}_${item.modifiedAt}`)
             }
             .width('100%')
             .layoutWeight(1)

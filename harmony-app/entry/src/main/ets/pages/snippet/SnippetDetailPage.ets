@@ -15,6 +15,7 @@ interface SnippetDetailParams {
 struct SnippetDetailPage {
   @State isCreateMode: boolean = true;
   @State item: CommandBugItem = createDefaultCommandBug('macro');
+  @State kindInput: EntryKind = 'macro';
   @State titleInput: string = '';
   @State categoryInput: string = 'Linux';
   @State commandInput: string = '';
@@ -42,6 +43,7 @@ struct SnippetDetailPage {
       if (found !== null) {
         this.isCreateMode = false;
         this.item = found;
+        this.kindInput = found.kind;
         this.titleInput = found.title;
         this.categoryInput = found.category;
         this.commandInput = found.commandText;
@@ -50,6 +52,7 @@ struct SnippetDetailPage {
       }
     }
     this.isCreateMode = true;
+    this.kindInput = kind;
     this.item = createDefaultCommandBug(kind);
   }
 
@@ -92,12 +95,12 @@ struct SnippetDetailPage {
     try {
       const newItem: CommandBugItem = {
         id: 0,
-        kind: this.item.kind,
+        kind: this.kindInput,
         title: this.titleInput.trim(),
         category: this.categoryInput,
         commandText: this.commandInput.trim(),
         note: this.noteInput.trim(),
-        status: this.item.kind === 'bug' ? 'open' : 'resolved',
+        status: this.kindInput === 'bug' ? 'open' : 'resolved',
         isFavorite: false,
         updatedAt: Date.now()
       };
@@ -122,7 +125,7 @@ struct SnippetDetailPage {
           })
 
         Text(this.isCreateMode
-          ? (this.item.kind === 'bug' ? '新建排错日志' : '新建运维指令')
+          ? (this.kindInput === 'bug' ? '新建排错日志' : '新建运维指令')
           : '条目详情与编辑')
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
@@ -156,19 +159,19 @@ struct SnippetDetailPage {
                   .layoutWeight(1)
                   .height(34)
                   .fontSize(12)
-                  .backgroundColor(this.item.kind === 'macro' ? AppColors.PRIMARY : AppColors.BG_PAGE)
-                  .fontColor(this.item.kind === 'macro' ? Color.White : AppColors.TEXT_SECONDARY)
+                  .backgroundColor(this.kindInput === 'macro' ? AppColors.PRIMARY : AppColors.BG_PAGE)
+                  .fontColor(this.kindInput === 'macro' ? Color.White : AppColors.TEXT_SECONDARY)
                   .onClick(() => {
-                    this.item.kind = 'macro';
+                    this.kindInput = 'macro';
                   })
                 Button('排错踩坑日志')
                   .layoutWeight(1)
                   .height(34)
                   .fontSize(12)
-                  .backgroundColor(this.item.kind === 'bug' ? AppColors.PRIMARY : AppColors.BG_PAGE)
-                  .fontColor(this.item.kind === 'bug' ? Color.White : AppColors.TEXT_SECONDARY)
+                  .backgroundColor(this.kindInput === 'bug' ? AppColors.PRIMARY : AppColors.BG_PAGE)
+                  .fontColor(this.kindInput === 'bug' ? Color.White : AppColors.TEXT_SECONDARY)
                   .onClick(() => {
-                    this.item.kind = 'bug';
+                    this.kindInput = 'bug';
                   })
               }
 

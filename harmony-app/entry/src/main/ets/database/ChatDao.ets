@@ -1,5 +1,5 @@
 import { relationalStore } from '@kit.ArkData';
-import { ChatMessageItem, ChatRole } from '../model/AgentModel';
+import { ChatMessageItem, ChatRole, ChatSessionSummary } from '../model/AgentModel';
 import { RdbHelper } from './RdbHelper';
 
 export class ChatDao {
@@ -32,6 +32,46 @@ export class ChatDao {
       rs.close();
     }
     return list;
+  }
+
+  static async getRecentMessages(sessionId: string, limit: number): Promise<ChatMessageItem[]> {
+    const all: ChatMessageItem[] = await ChatDao.queryMessages(sessionId, 200);
+    if (all.length <= limit) {
+      return all;
+    }
+    return all.slice(all.length - limit);
+  }
+
+  static async listSessions(): Promise<ChatSessionSummary[]> {
+    const store: relationalStore.RdbStore = RdbHelper.getInstance().getStore();
+    const rs: relationalStore.ResultSet = await store.querySql(
+      'SELECT session_id, COUNT(*) AS cnt, MAX(created_at) AS last_ts FROM chat_message GROUP BY session_id ORDER BY last_ts DESC'
+    );
+    const summaries: ChatSessionSummary[] = [];
+    try {
+      while (rs.goToNextRow()) {
+        const sid: string = rs.getString(rs.getColumnIndex('session_id'));
+        const cnt: number = rs.getLong(rs.getColumnIndex('cnt'));
+        const lastTs: number = rs.getLong(rs.getColumnIndex('last_ts'));
+        summaries.push({
+          sessionId: sid,
+          title: sid === 'default' ? '默认运维会话' : sid,
+          messageCount: cnt,
+          lastTime: lastTs
+        });
+      }
+    } finally {
+      rs.close();
+    }
+    if (summaries.length === 0) {
+      summaries.push({
+        sessionId: 'default',
+        title: '默认运维会话',
+        messageCount: 0,
+        lastTime: Date.now()
+      });
+    }
+    return summaries;
   }
 
   static async search(keyword: string): Promise<ChatMessageItem[]> {

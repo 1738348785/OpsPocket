@@ -416,6 +416,7 @@ export struct ProfileEditDialog {
 @CustomDialog
 export struct ModelProfileDialog {
   controller: CustomDialogController;
+  isCreate: boolean = false;
   initialModel: ModelProfileItem = {
     id: '',
     name: '',
@@ -428,29 +429,47 @@ export struct ModelProfileDialog {
   onConfirm: (updated: ModelProfileItem) => void = () => {};
 
   @State draftName: string = '';
+  @State draftProvider: string = 'OpenAI Compatible';
   @State draftBaseUrl: string = '';
   @State draftApiKey: string = '';
   @State draftModelName: string = '';
+  @State draftTemp: string = '0.3';
 
   aboutToAppear(): void {
     this.draftName = this.initialModel.name;
+    this.draftProvider = this.initialModel.provider !== '' ? this.initialModel.provider : 'OpenAI Compatible';
     this.draftBaseUrl = this.initialModel.baseUrl;
     this.draftApiKey = this.initialModel.apiKey;
     this.draftModelName = this.initialModel.modelName;
+    this.draftTemp = `${this.initialModel.temperature}`;
   }
 
   build() {
     Column({ space: 10 }) {
-      Text('编辑模型 API 配置')
+      Text(this.isCreate ? '新增自定义模型配置' : '编辑模型 API 配置')
         .fontSize(17)
         .fontWeight(FontWeight.Bold)
         .fontColor(AppColors.TEXT_PRIMARY)
 
-      TextInput({ placeholder: '配置显示名称', text: this.draftName })
+      TextInput({ placeholder: '配置显示名称（如 OpenRouter Claude）', text: this.draftName })
         .height(40)
         .onChange((val: string) => {
           this.draftName = val;
         })
+      Row({ space: 8 }) {
+        TextInput({ placeholder: '服务商标识', text: this.draftProvider })
+          .layoutWeight(2)
+          .height(40)
+          .onChange((val: string) => {
+            this.draftProvider = val;
+          })
+        TextInput({ placeholder: '温度 0.3', text: this.draftTemp })
+          .layoutWeight(1)
+          .height(40)
+          .onChange((val: string) => {
+            this.draftTemp = val;
+          })
+      }
       TextInput({ placeholder: 'Base URL (OpenAI 兼容)', text: this.draftBaseUrl })
         .height(40)
         .onChange((val: string) => {
@@ -484,14 +503,17 @@ export struct ModelProfileDialog {
           .fontColor(Color.White)
           .enabled(this.draftName.trim() !== '' && this.draftBaseUrl.trim() !== '' && this.draftModelName.trim() !== '')
           .onClick(() => {
+            const parsedTemp: number = parseFloat(this.draftTemp.trim());
+            const safeTemp: number = isNaN(parsedTemp) || parsedTemp < 0 || parsedTemp > 2 ? 0.3 : parsedTemp;
+            const finalId: string = this.initialModel.id !== '' ? this.initialModel.id : `custom_${Date.now()}`;
             this.onConfirm({
-              id: this.initialModel.id,
+              id: finalId,
               name: this.draftName.trim(),
-              provider: this.initialModel.provider,
+              provider: this.draftProvider.trim() === '' ? 'Custom' : this.draftProvider.trim(),
               baseUrl: this.draftBaseUrl.trim(),
               apiKey: this.draftApiKey.trim(),
               modelName: this.draftModelName.trim(),
-              temperature: this.initialModel.temperature
+              temperature: safeTemp
             });
             this.controller.close();
           })
@@ -588,6 +610,160 @@ export struct MkdirDialog {
           .enabled(this.draftDir.trim() !== '')
           .onClick(() => {
             this.onConfirm(this.draftDir.trim());
+            this.controller.close();
+          })
+      }
+    }
+    .padding(18)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct NewFileDialog {
+  controller: CustomDialogController;
+  onConfirm: (fileName: string) => void = () => {};
+  @State draftName: string = '';
+
+  build() {
+    Column({ space: 12 }) {
+      Text('新建远程文本文件')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.TEXT_PRIMARY)
+      TextInput({ placeholder: '输入文件名（如 .env 或 app.conf）', text: this.draftName })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftName = val;
+        })
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            this.controller.close();
+          })
+        Button('创建并编辑')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .enabled(this.draftName.trim() !== '' && !this.draftName.includes('/'))
+          .onClick(() => {
+            this.onConfirm(this.draftName.trim());
+            this.controller.close();
+          })
+      }
+    }
+    .padding(18)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct RenamePathDialog {
+  controller: CustomDialogController;
+  initialName: string = '';
+  onConfirm: (newName: string) => void = () => {};
+  @State draftName: string = '';
+
+  aboutToAppear(): void {
+    this.draftName = this.initialName;
+  }
+
+  build() {
+    Column({ space: 12 }) {
+      Text('重命名文件 / 目录')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.TEXT_PRIMARY)
+      TextInput({ placeholder: '输入新名称', text: this.draftName })
+        .height(40)
+        .onChange((val: string) => {
+          this.draftName = val;
+        })
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            showToast('已取消重命名');
+            this.controller.close();
+          })
+        Button('确认改名')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .enabled(this.draftName.trim() !== '' && this.draftName.trim() !== this.initialName && !this.draftName.includes('/'))
+          .onClick(() => {
+            this.onConfirm(this.draftName.trim());
+            this.controller.close();
+          })
+      }
+    }
+    .padding(18)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct ChmodPathDialog {
+  controller: CustomDialogController;
+  targetName: string = '';
+  onConfirm: (octalMode: string) => void = () => {};
+  @State draftMode: string = '755';
+
+  build() {
+    Column({ space: 12 }) {
+      Text(`修改权限 · ${this.targetName}`)
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.TEXT_PRIMARY)
+      Row({ space: 8 }) {
+        ForEach(['755', '644', '600', '777'], (preset: string) => {
+          Text(preset)
+            .fontSize(12)
+            .fontFamily('monospace')
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .borderRadius(12)
+            .backgroundColor(this.draftMode === preset ? AppColors.PRIMARY : AppColors.BG_PAGE)
+            .fontColor(this.draftMode === preset ? Color.White : AppColors.TEXT_SECONDARY)
+            .onClick(() => {
+              this.draftMode = preset;
+            })
+        }, (preset: string) => preset)
+      }
+      TextInput({ placeholder: '3位八进制权限（如 755）', text: this.draftMode })
+        .height(40)
+        .type(InputType.Number)
+        .onChange((val: string) => {
+          this.draftMode = val;
+        })
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_SECONDARY)
+          .onClick(() => {
+            this.controller.close();
+          })
+        Button('应用权限')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .enabled(/^[0-7]{3}$/.test(this.draftMode.trim()))
+          .onClick(() => {
+            this.onConfirm(this.draftMode.trim());
             this.controller.close();
           })
       }

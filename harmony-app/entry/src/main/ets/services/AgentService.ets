@@ -1,6 +1,6 @@
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { ModelProfileItem, ToolCallRecord } from '../model/AgentModel';
+import { ChatMessageItem, ModelProfileItem, ToolCallRecord } from '../model/AgentModel';
 import { HostItem } from '../model/HostModel';
 import { CommandBugItem } from '../model/CommandBugModel';
 import { PrefsHelper } from '../database/PrefsHelper';
@@ -146,6 +146,14 @@ export class AgentService {
           description: '将一条故障现象与修复命令归档保存到本地 RdbStore 排错知识库',
           parameters: saveBugSchema
         }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'list_open_bugs',
+          description: '查询本地 RdbStore 中所有仍处于“排查中 (open)”状态的未解决故障',
+          parameters: listHostsSchema
+        }
       }
     ];
   }
@@ -217,6 +225,22 @@ export class AgentService {
       }
     }
 
+    if (name === 'list_open_bugs') {
+      const openList: CommandBugItem[] = await CommandBugDao.search('', 'bug');
+      const lines: string[] = [];
+      for (let i = 0; i < openList.length; i++) {
+        if (openList[i].status === 'open') {
+          lines.push(`[${openList[i].category}] ${openList[i].title} -> ${openList[i].commandText}`);
+        }
+      }
+      return {
+        toolName: 'list_open_bugs',
+        argsSummary: '{}',
+        resultSummary: lines.length > 0 ? lines.join('\n') : '当前暂无待排查的 open 故障记录',
+        success: true
+      };
+    }
+
     return {
       toolName: name,
       argsSummary: rawArgs,
@@ -237,10 +261,26 @@ export class AgentService {
     return '';
   }
 
-  private static async runOfflineAgent(prompt: string, contextLog: string): Promise<AgentReply> {
-    await delayMs(450);
+  private static async runOfflineAgent(
+    prompt: string,
+    contextLog: string,
+    history: ChatMessageItem[]
+  ): Promise<AgentReply> {
+    await delayMs(420);
     const lower: string = `${prompt}\n${contextLog}`.toLowerCase();
     const calls: ToolCallRecord[] = [];
+
+    if (lower.includes('未解决') || lower.includes('待排查') || lower.includes('故障列表') || lower.includes('open bug')) {
+      const rec: ToolCallRecord = await AgentService.executeLocalTool('list_open_bugs', '{}');
+      calls.push(rec);
+      return {
+        ok: true,
+        content: `已检索本地排错知识库中的「排查中 (open)」故障列表：\n\n${rec.resultSummary}\n\n可前往「指令 -> 排错踩坑日志」点击状态标签切换为已解决。`,
+        suggestedCommand: 'systemctl status nginx && df -h',
+        toolCalls: calls,
+        errorMessage: ''
+      };
+    }
 
     if (lower.includes('主机') || lower.includes('服务器') || lower.includes('host') || lower.includes('沙箱')) {
       const rec: ToolCallRecord = await AgentService.executeLocalTool('list_hosts', '{}');
@@ -266,7 +306,7 @@ export class AgentService {
           '1. 现象识别：检测到 Nginx upstream 502 / 磁盘空间不足（Use% 98%）。\n' +
           '2. 根因分析：超大日志文件 `/var/log/huge-access.log` 占满根分区，同时上游/Nginx 服务处于异常状态。\n' +
           '3. 修复建议：先清理膨胀日志（或可在 SFTP 中删除），再检查配置并重启 Nginx。\n\n' +
-          `本地知识库参考：\n${rec.resultSummary}`,
+          `本地知识库参考：\n\`\`\`bash\nrm /var/log/huge-access.log && systemctl restart nginx\n\`\`\``,
         suggestedCommand: 'rm /var/log/huge-access.log && systemctl restart nginx',
         toolCalls: calls,
         errorMessage: ''
@@ -274,18 +314,29 @@ export class AgentService {
     }
 
     if (lower.includes('记录') || lower.includes('归档') || lower.includes('保存')) {
+      let lastAssistNote: string = `由 OpsPocket AI Agent 根据会话自动归档。原始描述：${prompt}`;
+      let lastAssistCmd: string = 'ss -tulpn && df -h';
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].role === 'assistant') {
+          lastAssistNote = history[i].content;
+          if (history[i].suggestedCommand !== '') {
+            lastAssistCmd = history[i].suggestedCommand;
+          }
+          break;
+        }
+      }
       const bugArgs: SaveBugArgs = {
         title: `AI 协同排错记录：${prompt.substring(0, 18)}`,
         category: 'Linux',
-        commandText: 'ss -tulpn && df -h',
-        note: `由 OpsPocket AI Agent 根据会话自动归档。原始描述：${prompt}`
+        commandText: lastAssistCmd,
+        note: lastAssistNote
       };
       const rec: ToolCallRecord = await AgentService.executeLocalTool('save_bug_log', JSON.stringify(bugArgs));
       calls.push(rec);
       return {
         ok: true,
-        content: `已将本次问题自动归档至「指令 -> 排错日志」，可前往查看或直接发往终端复用。\n\n执行结果：${rec.resultSummary}`,
-        suggestedCommand: 'ss -tulpn',
+        content: `已结合上一轮上下文将问题归档至「指令 -> 排错日志」，可前往查看或直接发往终端复用。\n\n执行结果：${rec.resultSummary}`,
+        suggestedCommand: lastAssistCmd,
         toolCalls: calls,
         errorMessage: ''
       };
@@ -381,7 +432,11 @@ export class AgentService {
     }
   }
 
-  static async askAgent(prompt: string, contextLog: string = ''): Promise<AgentReply> {
+  static async askAgent(
+    prompt: string,
+    contextLog: string = '',
+    history: ChatMessageItem[] = []
+  ): Promise<AgentReply> {
     const prefs: PrefsHelper = PrefsHelper.getInstance();
     const simError: boolean = await prefs.getSimulateLoadError();
     if (simError) {
@@ -398,20 +453,27 @@ export class AgentService {
     const runMode: string = await prefs.getRunMode();
     const model: ModelProfileItem | null = await prefs.getActiveModel();
     if (runMode !== 'live' || model === null || model.apiKey.trim() === '') {
-      return await AgentService.runOfflineAgent(prompt, contextLog);
+      return await AgentService.runOfflineAgent(prompt, contextLog, history);
     }
 
     try {
       const sysPrompt: string =
-        '你是 OpsPocket 鸿蒙移动端运维 AI Agent。请给出简洁精准的中文排错分析，必要时调用本地工具查询主机、检索指令或保存排错记录；若需用户执行命令，请在回复中包含单条可执行的 bash 代码块。';
+        '你是 OpsPocket 鸿蒙移动端运维 AI Agent。请给出简洁精准的中文排错分析，必要时调用本地工具查询主机、检索指令、查看未解决故障或保存排错记录；若需用户执行命令，请在回复中包含单条可执行的 bash 代码块。';
       const userContent: string = contextLog.trim() !== ''
         ? `${prompt}\n\n[附带终端/日志上下文]\n${contextLog}`
         : prompt;
 
       const messages: ChatCompletionMessage[] = [
-        { role: 'system', content: sysPrompt },
-        { role: 'user', content: userContent }
+        { role: 'system', content: sysPrompt }
       ];
+      const recentHistory: ChatMessageItem[] = history.length > 10 ? history.slice(history.length - 10) : history;
+      for (let i = 0; i < recentHistory.length; i++) {
+        const h: ChatMessageItem = recentHistory[i];
+        if (h.role === 'user' || h.role === 'assistant') {
+          messages.push({ role: h.role, content: h.content });
+        }
+      }
+      messages.push({ role: 'user', content: userContent });
       const tools: OpenAiToolDef[] = AgentService.buildToolsSchema();
       const firstResp: OpenAiResponse = await AgentService.callOpenAiApi(model, messages, tools);
       if (firstResp.error !== undefined && firstResp.error.message !== undefined) {

@@ -1,5 +1,6 @@
 import { router } from '@kit.ArkUI';
-import { AppColors, QUICK_COMMANDS, Routes, SftpRouteParams } from '../../common/Constants';
+import { AppColors, QUICK_COMMANDS, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { TerminalLine, parseAnsiTextToLines } from '../../common/AnsiParser';
 import { copyToClipboard, isDangerousCommand, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
@@ -11,16 +12,11 @@ import { MockShellTransport } from '../../services/MockShellTransport';
 import { WsSshTransport } from '../../services/WsSshTransport';
 import { DangerCommandDialog } from '../../components/EditConfirmDialog';
 
-interface TerminalParams {
-  hostId?: number;
-  initialCommand?: string;
-}
-
 @Entry
 @Component
 struct TerminalPage {
   @State host: HostItem = createDefaultHost();
-  @State lines: string[] = [];
+  @State lines: TerminalLine[] = [];
   @State cmdInput: string = '';
   @State statusLabel: string = '正在连接...';
   @State isConnected: boolean = false;
@@ -32,6 +28,9 @@ struct TerminalPage {
   @State aiCommand: string = '';
   @State pendingDangerCmd: string = '';
 
+  private cmdHistory: string[] = [];
+  private historyCursor: number = -1;
+  private nextLineId: number = 1;
   private transport: ITerminalTransport = new MockShellTransport();
   private scroller: Scroller = new Scroller();
   private dangerDialog: CustomDialogController | null = null;
@@ -41,13 +40,22 @@ struct TerminalPage {
     const rawParams: Object | undefined = router.getParams();
     let hostId: number = 0;
     let initialCmd: string = '';
+    let diagnosePath: string = '';
+    let diagnoseContent: string = '';
+
     if (rawParams !== undefined) {
-      const p: TerminalParams = rawParams as TerminalParams;
+      const p: TerminalRouteParams = rawParams as TerminalRouteParams;
       if (p.hostId !== undefined) {
         hostId = p.hostId;
       }
       if (p.initialCommand !== undefined) {
         initialCmd = p.initialCommand;
+      }
+      if (p.diagnoseFilePath !== undefined) {
+        diagnosePath = p.diagnoseFilePath;
+      }
+      if (p.diagnoseContent !== undefined) {
+        diagnoseContent = p.diagnoseContent;
       }
     }
 
@@ -80,6 +88,10 @@ struct TerminalPage {
     if (initialCmd !== '') {
       this.cmdInput = initialCmd;
     }
+    if (diagnosePath !== '' && diagnoseContent !== '') {
+      this.appendOutput(`[SFTP 传入诊断上下文] ${diagnosePath}\n`);
+      await this.runAiCopilot(`请诊断以下文件 (${diagnosePath}) 的异常原因并给出修复命令`, diagnoseContent);
+    }
   }
 
   aboutToDisappear(): void {
@@ -87,18 +99,19 @@ struct TerminalPage {
   }
 
   private appendOutput(text: string): void {
-    const newLines: string[] = text.split('\n');
-    const merged: string[] = [];
+    const parsed: TerminalLine[] = parseAnsiTextToLines(text, this.nextLineId);
+    if (parsed.length === 0) {
+      return;
+    }
+    this.nextLineId += parsed.length;
+    const merged: TerminalLine[] = [];
     for (let i = 0; i < this.lines.length; i++) {
       merged.push(this.lines[i]);
     }
-    for (let i = 0; i < newLines.length; i++) {
-      if (i === newLines.length - 1 && newLines[i] === '') {
-        continue;
-      }
-      merged.push(newLines[i]);
+    for (let i = 0; i < parsed.length; i++) {
+      merged.push(parsed[i]);
     }
-    this.lines = merged.slice(-200);
+    this.lines = merged.slice(-240);
     setTimeout(() => {
       this.scroller.scrollEdge(Edge.Bottom);
     }, 40);
@@ -141,6 +154,12 @@ struct TerminalPage {
       this.cmdInput = '';
       return;
     }
+    this.cmdHistory.push(cmd);
+    if (this.cmdHistory.length > 40) {
+      this.cmdHistory = this.cmdHistory.slice(-40);
+    }
+    this.historyCursor = -1;
+
     const dangerReason: string = isDangerousCommand(cmd);
     if (dangerReason !== '') {
       this.pendingDangerCmd = cmd;
@@ -166,14 +185,45 @@ struct TerminalPage {
     this.transport.sendCommand(cmd);
   }
 
-  private async runAiCopilot(customPrompt: string): Promise<void> {
+  private stepHistory(direction: number): void {
+    if (this.cmdHistory.length === 0) {
+      showToast('暂无历史命令');
+      return;
+    }
+    if (direction < 0) {
+      if (this.historyCursor === -1) {
+        this.historyCursor = this.cmdHistory.length - 1;
+      } else if (this.historyCursor > 0) {
+        this.historyCursor -= 1;
+      }
+      this.cmdInput = this.cmdHistory[this.historyCursor];
+    } else {
+      if (this.historyCursor === -1) {
+        return;
+      }
+      if (this.historyCursor < this.cmdHistory.length - 1) {
+        this.historyCursor += 1;
+        this.cmdInput = this.cmdHistory[this.historyCursor];
+      } else {
+        this.historyCursor = -1;
+        this.cmdInput = '';
+      }
+    }
+  }
+
+  private async runAiCopilot(customPrompt: string, extraContext: string = ''): Promise<void> {
     if (this.aiThinking) {
       return;
     }
     this.aiThinking = true;
     this.showCopilot = true;
-    const tailLog: string = this.lines.slice(-25).join('\n');
-    const reply: AgentReply = await AgentService.askAgent(customPrompt, tailLog);
+    const recentLines: string[] = [];
+    const tail: TerminalLine[] = this.lines.slice(-25);
+    for (let i = 0; i < tail.length; i++) {
+      recentLines.push(tail[i].text);
+    }
+    const ctxText: string = extraContext !== '' ? extraContext : recentLines.join('\n');
+    const reply: AgentReply = await AgentService.askAgent(customPrompt, ctxText);
     this.aiThinking = false;
     if (!reply.ok) {
       this.aiAnswer = `诊断失败：${reply.errorMessage}`;
@@ -187,7 +237,7 @@ struct TerminalPage {
   build() {
     Column() {
       // Dark Terminal Header
-      Row({ space: 8 }) {
+      Row({ space: 6 }) {
         Button('返回')
           .height(32)
           .fontSize(12)
@@ -210,6 +260,17 @@ struct TerminalPage {
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
+
+        if (!this.isConnected) {
+          Button('重连')
+            .height(32)
+            .fontSize(12)
+            .backgroundColor(AppColors.WARNING)
+            .fontColor(Color.White)
+            .onClick(() => {
+              this.connectHost();
+            })
+        }
 
         Button('SFTP')
           .height(32)
@@ -234,26 +295,20 @@ struct TerminalPage {
           })
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .padding({ left: 10, right: 10, top: 10, bottom: 10 })
       .backgroundColor(AppColors.BG_TERMINAL_BAR)
 
       // Terminal Output Area
       Scroll(this.scroller) {
         Column({ space: 3 }) {
-          ForEach(this.lines, (line: string, idx: number) => {
-            Text(line)
+          ForEach(this.lines, (line: TerminalLine) => {
+            Text(line.text)
               .width('100%')
               .fontSize(this.fontSize)
               .fontFamily('monospace')
-              .fontColor(
-                line.includes('[ERROR]') || line.includes('failed') || line.includes('98%')
-                  ? '#FCA5A5'
-                  : (line.includes('[OK]') || line.includes('active (running)')
-                    ? AppColors.TEXT_TERMINAL_GREEN
-                    : AppColors.TEXT_TERMINAL)
-              )
+              .fontColor(line.color)
               .textAlign(TextAlign.Start)
-          }, (line: string, idx: number) => `${idx}_${line.length}`)
+          }, (line: TerminalLine) => `${line.id}`)
         }
         .width('100%')
         .padding(12)
@@ -263,14 +318,14 @@ struct TerminalPage {
       .backgroundColor(AppColors.BG_TERMINAL)
       .align(Alignment.TopStart)
 
-      // Quick command bar
+      // Quick Commands Bar
       Scroll() {
         Row({ space: 6 }) {
           ForEach(QUICK_COMMANDS, (qCmd: string) => {
             Text(qCmd)
               .fontSize(11)
               .fontFamily('monospace')
-              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
               .borderRadius(8)
               .backgroundColor(AppColors.BG_TERMINAL_BAR)
               .fontColor(AppColors.TEXT_TERMINAL_CYAN)
@@ -279,11 +334,44 @@ struct TerminalPage {
               })
           }, (qCmd: string) => qCmd)
         }
-        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .padding({ left: 10, right: 10, top: 6, bottom: 4 })
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
       .width('100%')
+      .backgroundColor('#162033')
+
+      // Phone Key Helper Bar (Ctrl+C, Tab, History Up/Down, Copy, Clear)
+      Row({ space: 6 }) {
+        this.KeyChip('^C', () => {
+          this.transport.sendRaw('\x03');
+        })
+        this.KeyChip('Tab补全', async () => {
+          const completed: string = await this.transport.autocomplete(this.cmdInput);
+          if (completed !== '' && completed !== this.cmdInput) {
+            this.cmdInput = completed;
+          }
+        })
+        this.KeyChip('↑上条', () => {
+          this.stepHistory(-1);
+        })
+        this.KeyChip('↓下条', () => {
+          this.stepHistory(1);
+        })
+        this.KeyChip('复制输出', () => {
+          const tail: TerminalLine[] = this.lines.slice(-15);
+          const textArr: string[] = [];
+          for (let i = 0; i < tail.length; i++) {
+            textArr.push(tail[i].text);
+          }
+          copyToClipboard(textArr.join('\n'), '已复制最近 15 行终端输出');
+        })
+        this.KeyChip('清屏', () => {
+          this.lines = [];
+        })
+      }
+      .width('100%')
+      .padding({ left: 10, right: 10, top: 4, bottom: 6 })
       .backgroundColor('#162033')
 
       // Collapsible AI Copilot Drawer
@@ -334,7 +422,7 @@ struct TerminalPage {
                 .fontColor(AppColors.TEXT_PRIMARY)
                 .width('100%')
             }
-            .constraintSize({ maxHeight: 110 })
+            .constraintSize({ maxHeight: 115 })
 
             if (this.aiCommand !== '') {
               Row({ space: 6 }) {
@@ -386,7 +474,7 @@ struct TerminalPage {
         .border({ width: { top: 1 }, color: AppColors.BORDER })
       }
 
-      // Bottom command input bar
+      // Bottom Command Input Bar
       Row({ space: 8 }) {
         Button(this.showCopilot ? 'AI▲' : 'AI▼')
           .height(38)
@@ -412,15 +500,6 @@ struct TerminalPage {
             this.executeCommand(this.cmdInput);
           })
 
-        Button('复制')
-          .height(38)
-          .fontSize(12)
-          .backgroundColor(AppColors.BG_TERMINAL_BAR)
-          .fontColor(AppColors.TEXT_TERMINAL)
-          .onClick(() => {
-            copyToClipboard(this.lines.slice(-15).join('\n'), '已复制最近 15 行终端输出');
-          })
-
         Button('发送')
           .height(38)
           .fontSize(12)
@@ -437,5 +516,20 @@ struct TerminalPage {
     }
     .width('100%')
     .height('100%')
+  }
+
+  @Builder
+  KeyChip(label: string, handler: () => void) {
+    Text(label)
+      .layoutWeight(1)
+      .textAlign(TextAlign.Center)
+      .fontSize(11)
+      .fontColor(AppColors.TEXT_TERMINAL)
+      .padding({ top: 5, bottom: 5 })
+      .backgroundColor('#1E293B')
+      .borderRadius(6)
+      .onClick(() => {
+        handler();
+      })
   }
 }

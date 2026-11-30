@@ -31,6 +31,8 @@ interface SftpRequestPayload {
   password: string;
   path: string;
   content?: string;
+  newPath?: string;
+  mode?: string;
 }
 
 interface SftpListResponse {
@@ -150,6 +152,22 @@ export class WsSshTransport implements ITerminalTransport {
     await this.ws.send(JSON.stringify(payload));
   }
 
+  async sendRaw(data: string): Promise<void> {
+    if (this.ws === null || !this.connected) {
+      return;
+    }
+    const payload: WsInputPayload = {
+      type: 'input',
+      data: data
+    };
+    await this.ws.send(JSON.stringify(payload));
+  }
+
+  async autocomplete(prefix: string): Promise<string> {
+    await this.sendRaw(`${prefix}\t`);
+    return '';
+  }
+
   isConnected(): boolean {
     return this.connected;
   }
@@ -252,6 +270,42 @@ export class WsSshTransport implements ITerminalTransport {
         username: host.username,
         password: host.password,
         path: path
+      });
+      const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
+      return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      return { ok: false, error: e.message };
+    }
+  }
+
+  async renamePath(host: HostItem, oldPath: string, newPath: string): Promise<SftpActionResult> {
+    try {
+      const raw: string = await this.postSftp('rename', {
+        host: host.host,
+        port: host.port,
+        username: host.username,
+        password: host.password,
+        path: oldPath,
+        newPath: newPath
+      });
+      const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
+      return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };
+    } catch (err) {
+      const e: BusinessError = err as BusinessError;
+      return { ok: false, error: e.message };
+    }
+  }
+
+  async chmodPath(host: HostItem, path: string, octalMode: string): Promise<SftpActionResult> {
+    try {
+      const raw: string = await this.postSftp('chmod', {
+        host: host.host,
+        port: host.port,
+        username: host.username,
+        password: host.password,
+        path: path,
+        mode: octalMode
       });
       const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
       return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };

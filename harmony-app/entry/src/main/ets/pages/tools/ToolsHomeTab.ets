@@ -1,5 +1,5 @@
 import { router } from '@kit.ArkUI';
-import { AppColors, CalcRouteParams, Routes } from '../../common/Constants';
+import { AppColors, CARD_SHADOW, CalcRouteParams, Routes } from '../../common/Constants';
 import { copyToClipboard, formatShortTime, showToast } from '../../common/Utils';
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
 import { ToolHistoryItem } from '../../model/ToolHistoryModel';
@@ -25,9 +25,10 @@ export struct ToolsHomeTab {
   private readonly gridItems: ToolGridEntry[] = [
     { key: 'probe', badge: 'TCP', title: 'TCP / HTTP 探针', subtitle: '端口 RTT 与网页存活', route: Routes.NET_PROBE, calcTab: 0 },
     { key: 'chmod', badge: '755', title: 'chmod 权限勾选', subtitle: '九宫格秒算 rwx 权限', route: Routes.OPS_CALC, calcTab: 0 },
-    { key: 'cron', badge: 'CRON', title: 'Cron 表达式生成器', subtitle: '点选周期 + 中文释义', route: Routes.OPS_CALC, calcTab: 1 },
+    { key: 'cron', badge: 'CRON', title: 'Cron 表达式生成', subtitle: '点选预设 + 中文释义', route: Routes.OPS_CALC, calcTab: 1 },
     { key: 'cidr', badge: '/24', title: 'IPv4 / CIDR 子网', subtitle: '掩码、广播与可用主机', route: Routes.OPS_CALC, calcTab: 2 },
-    { key: 'hash', badge: 'SHA', title: '编码 / 时间戳 / 哈希', subtitle: 'Base64·URL·SHA-256', route: Routes.OPS_CALC, calcTab: 3 }
+    { key: 'base', badge: '0xFF', title: '进制与原反补码', subtitle: '2/8/10/16 进制与 MB/MiB', route: Routes.OPS_CALC, calcTab: 3 },
+    { key: 'hash', badge: 'SHA', title: '编解码 · 哈希 · UUID', subtitle: 'Base64·URL·MD5·SHA256', route: Routes.OPS_CALC, calcTab: 4 }
   ];
 
   aboutToAppear(): void {
@@ -111,8 +112,9 @@ export struct ToolsHomeTab {
           .padding(14)
           .backgroundColor(AppColors.BG_TERMINAL)
           .borderRadius(12)
+          .shadow(CARD_SHADOW)
 
-          // Tool Grid
+          // Symmetrical 6-card (3x2) Tool Grid
           Grid() {
             ForEach(this.gridItems, (entry: ToolGridEntry) => {
               GridItem() {
@@ -140,6 +142,7 @@ export struct ToolsHomeTab {
                 .padding(12)
                 .backgroundColor(AppColors.BG_CARD)
                 .borderRadius(12)
+                .shadow(CARD_SHADOW)
                 .alignItems(HorizontalAlign.Start)
                 .onClick(() => {
                   const routeParams: CalcRouteParams = { tab: entry.calcTab };
@@ -156,6 +159,43 @@ export struct ToolsHomeTab {
           .rowsGap(10)
           .width('100%')
           .height(276)
+
+          // HTTP Status & Common Port Quick Dictionary Banner
+          Row({ space: 10 }) {
+            Text('DICT')
+              .fontSize(11)
+              .fontWeight(FontWeight.Bold)
+              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+              .borderRadius(6)
+              .backgroundColor(AppColors.WARNING_BG)
+              .fontColor(AppColors.WARNING)
+            Column({ space: 2 }) {
+              Text('HTTP 状态码 & 常见服务端口速查字典')
+                .fontSize(14)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(AppColors.TEXT_PRIMARY)
+              Text('秒查 502/504/403 排查方向与 22/3306/6379 等端口')
+                .fontSize(11)
+                .fontColor(AppColors.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Text('进入 ›')
+              .fontSize(12)
+              .fontColor(AppColors.PRIMARY)
+          }
+          .width('100%')
+          .padding(12)
+          .backgroundColor(AppColors.BG_CARD)
+          .borderRadius(12)
+          .shadow(CARD_SHADOW)
+          .onClick(() => {
+            const routeParams: CalcRouteParams = { tab: 5 };
+            router.pushUrl({
+              url: Routes.OPS_CALC,
+              params: routeParams
+            });
+          })
 
           // History Section Header
           Row() {
@@ -228,6 +268,7 @@ export struct ToolsHomeTab {
                 .padding(12)
                 .backgroundColor(AppColors.BG_CARD)
                 .borderRadius(10)
+                .shadow(CARD_SHADOW)
                 .onClick(() => {
                   copyToClipboard(`${hist.inputSummary} -> ${hist.outputSummary}`, '已复制结果');
                 })

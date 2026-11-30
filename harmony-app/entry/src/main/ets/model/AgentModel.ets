@@ -17,6 +17,13 @@ export interface ChatMessageItem {
   createdAt: number;
 }
 
+export interface ChatSessionSummary {
+  sessionId: string;
+  title: string;
+  messageCount: number;
+  lastTime: number;
+}
+
 export interface ModelProfileItem {
   id: string;
   name: string;

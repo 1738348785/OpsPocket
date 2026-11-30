@@ -1,5 +1,5 @@
 import { router } from '@kit.ArkUI';
-import { AppColors, HOST_GROUPS, PAGE_SIZE, ProbeRouteParams, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { AppColors, CARD_SHADOW, HOST_GROUPS, PAGE_SIZE, ProbeRouteParams, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { delayMs, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
@@ -308,6 +308,7 @@ export struct HostListTab {
                   .padding(14)
                   .backgroundColor(AppColors.BG_CARD)
                   .borderRadius(12)
+                  .shadow(CARD_SHADOW)
                   .alignItems(HorizontalAlign.Start)
                 }
                 .swipeAction({ end: this.SwipeDeleteButton(item) })

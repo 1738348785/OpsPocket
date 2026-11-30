@@ -110,6 +110,11 @@ async def handle_ws_ssh(request: web.Request) -> web.WebSocketResponse:
                     continue
                 data = str(frame.get("data", ""))
                 await asyncio.to_thread(channel.send, data)
+            elif msg_type == "resize":
+                if channel is not None and not channel.closed:
+                    cols = max(20, int(frame.get("cols", 100)))
+                    rows = max(10, int(frame.get("rows", 32)))
+                    await asyncio.to_thread(channel.resize_pty, width=cols, height=rows)
             elif msg_type == "ping":
                 await ws.send_json({"type": "pong"})
     except Exception as exc:
@@ -177,6 +182,18 @@ def _sftp_op(action: str, payload: Dict[str, Any]) -> Dict[str, Any]:
             if action == "mkdir":
                 sftp.mkdir(path)
                 return {"ok": True, "data": {"path": path}}
+            if action == "rename":
+                new_path = str(payload.get("newPath", "")).strip()
+                if not new_path:
+                    return {"ok": False, "error": "newPath is required"}
+                sftp.rename(path, new_path)
+                return {"ok": True, "data": {"path": new_path}}
+            if action == "chmod":
+                mode_str = str(payload.get("mode", "")).strip()
+                if len(mode_str) != 3 or not all(c in "01234567" for c in mode_str):
+                    return {"ok": False, "error": "Invalid octal mode (expected e.g. 755)"}
+                sftp.chmod(path, int(mode_str, 8))
+                return {"ok": True, "data": {"path": path, "mode": mode_str}}
             if action == "delete":
                 st = sftp.stat(path)
                 if stat.S_ISDIR(st.st_mode or 0):

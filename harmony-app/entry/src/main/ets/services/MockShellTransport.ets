@@ -205,31 +205,100 @@ export class MockShellTransport implements ITerminalTransport {
     return idx >= 0 ? path.substring(idx + 1) : path;
   }
 
+  private formatOctalPerms(isDir: boolean, modeStr: string): string {
+    const prefix: string = isDir ? 'd' : '-';
+    let out: string = prefix;
+    for (let i = 0; i < 3; i++) {
+      const d: number = parseInt(modeStr.charAt(i), 10);
+      out += (d & 4) !== 0 ? 'r' : '-';
+      out += (d & 2) !== 0 ? 'w' : '-';
+      out += (d & 1) !== 0 ? 'x' : '-';
+    }
+    return out;
+  }
+
+  async sendRaw(data: string): Promise<void> {
+    if (this.callbacks === null) {
+      return;
+    }
+    if (data === '\x03') {
+      this.callbacks.onOutput('^C\n');
+    }
+  }
+
+  async autocomplete(prefix: string): Promise<string> {
+    const builtins: string[] = [
+      'help', 'pwd', 'ls', 'cd', 'cat', 'mkdir', 'touch', 'rm', 'mv',
+      'chmod', 'grep', 'head', 'tail', 'df -h', 'free -m', 'ps aux',
+      'ss -tulpn', 'docker ps', 'systemctl status nginx',
+      'systemctl restart nginx', 'uname -a', 'ip addr', 'nvidia-smi', 'uptime', 'clear'
+    ];
+    const parts: string[] = prefix.split(/\s+/);
+    const lastToken: string = parts.length > 0 ? parts[parts.length - 1] : '';
+    if (parts.length <= 1) {
+      for (let i = 0; i < builtins.length; i++) {
+        if (builtins[i].startsWith(lastToken)) {
+          return builtins[i];
+        }
+      }
+      return prefix;
+    }
+    if (this.host !== null) {
+      const dirItems: RemoteFileItem[] = await this.listDir(this.host, this.cwd);
+      for (let i = 0; i < dirItems.length; i++) {
+        if (dirItems[i].name.startsWith(lastToken)) {
+          parts[parts.length - 1] = dirItems[i].name;
+          return parts.join(' ');
+        }
+      }
+    }
+    return prefix;
+  }
+
   async sendCommand(cmd: string): Promise<void> {
     if (this.host === null || this.callbacks === null) {
       return;
     }
-    const trimmed: string = cmd.trim();
-    if (trimmed === '') {
+    const chained: string[] = cmd.split('&&');
+    for (let c = 0; c < chained.length; c++) {
+      const sub: string = chained[c].trim();
+      if (sub !== '') {
+        await this.executeSingleCommand(sub);
+      }
+    }
+  }
+
+  private async executeSingleCommand(trimmed: string): Promise<void> {
+    if (this.host === null || this.callbacks === null) {
       return;
     }
     const state: SandboxState = MockShellTransport.getOrCreateState(this.host);
-    await delayMs(120);
+    await delayMs(90);
 
     const parts: string[] = trimmed.split(/\s+/);
     const bin: string = parts[0];
     const arg1: string = parts.length > 1 ? parts[1] : '';
+    const arg2: string = parts.length > 2 ? parts[2] : '';
     let out: string = '';
 
     if (bin === 'help') {
       out =
-        '内置仿真命令: help, pwd, ls, ls -la, cd <dir>, cat <file>, mkdir <dir>, touch <file>, rm <file>, grep <kw> <file>, df -h, free -m, ps aux, docker ps, systemctl status nginx, systemctl restart nginx, uptime, whoami, clear';
+        '内置仿真命令: help, pwd, ls, ls -la, cd <dir>, cat <file>, head <file>, tail <file>, mkdir <dir>, touch <file>, mv <src> <dst>, chmod <755> <file>, rm <file>, grep <kw> <file>, df -h, free -m, ps aux, ss -tulpn, docker ps, systemctl status nginx, systemctl restart nginx, uname -a, ip addr, nvidia-smi, uptime, whoami, clear';
     } else if (bin === 'pwd') {
       out = this.cwd;
     } else if (bin === 'whoami') {
       out = this.host.username;
+    } else if (bin === 'uname') {
+      out = 'Linux opspocket-sandbox 6.8.0-45-generic #45-Ubuntu SMP x86_64 GNU/Linux';
+    } else if (bin === 'ip') {
+      out = `1: lo: <LOOPBACK,UP> inet 127.0.0.1/8\n2: eth0: <BROADCAST,MULTICAST,UP> inet ${this.host.host}/24`;
+    } else if (bin === 'ss') {
+      const port80Line: string = state.nginxHealthy ? 'LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:(("nginx",pid=1042,fd=6))\n' : '';
+      out = `Netid State  Local Address:Port  Peer Address:Port\n${port80Line}LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=811,fd=3))\nLISTEN 0 128 127.0.0.1:8080 0.0.0.0:* users:(("node",pid=2084,fd=18))`;
+    } else if (bin === 'nvidia-smi') {
+      out = '+-----------------------------------------------------------------------------+\n| NVIDIA-SMI 550.90.07   Driver Version: 550.90.07   CUDA Version: 12.4       |\n| GPU  Name        Persistence-M | Bus-Id        Disp.A | Volatile Uncorr. ECC |\n|   0  NVIDIA RTX 4090       Off | 00000000:01:00.0 Off |                  Off |\n| 38%   54C    P2   165W / 450W |  21840MiB / 24564MiB |     42%      Default |\n+-----------------------------------------------------------------------------+';
     } else if (bin === 'uptime') {
-      out = '02:58:12 up 14 days,  5:42,  1 user,  load average: 1.85, 1.42, 0.96';
+      out = '14:18:12 up 14 days,  5:42,  1 user,  load average: 1.85, 1.42, 0.96';
     } else if (bin === 'ls') {
       let targetDir: string = this.cwd;
       const showLong: boolean = trimmed.includes('-l');
@@ -259,13 +328,21 @@ export class MockShellTransport implements ITerminalTransport {
       } else {
         out = `bash: cd: ${arg1}: No such directory`;
       }
-    } else if (bin === 'cat') {
+    } else if (bin === 'cat' || bin === 'head' || bin === 'tail') {
       if (arg1 === '') {
-        out = 'cat: missing file operand';
+        out = `${bin}: missing file operand`;
       } else {
         const target: string = this.normalizePath(arg1);
         const res: SftpReadResult = await this.readFile(this.host, target);
-        out = res.ok ? res.content : `cat: ${arg1}: ${res.error}`;
+        if (!res.ok) {
+          out = `${bin}: ${arg1}: ${res.error}`;
+        } else if (bin === 'head') {
+          out = res.content.split('\n').slice(0, 10).join('\n');
+        } else if (bin === 'tail') {
+          out = res.content.split('\n').slice(-10).join('\n');
+        } else {
+          out = res.content;
+        }
       }
     } else if (bin === 'mkdir') {
       if (arg1 === '') {
@@ -282,6 +359,23 @@ export class MockShellTransport implements ITerminalTransport {
         const target: string = this.normalizePath(arg1);
         const res: SftpActionResult = await this.writeFile(this.host, target, '');
         out = res.ok ? `touched ${target}` : `touch: ${res.error}`;
+      }
+    } else if (bin === 'mv') {
+      if (arg1 === '' || arg2 === '') {
+        out = 'Usage: mv <source> <dest>';
+      } else {
+        const src: string = this.normalizePath(arg1);
+        const dst: string = this.normalizePath(arg2);
+        const res: SftpActionResult = await this.renamePath(this.host, src, dst);
+        out = res.ok ? `renamed ${src} -> ${dst}` : `mv: ${res.error}`;
+      }
+    } else if (bin === 'chmod') {
+      if (arg1 === '' || arg2 === '') {
+        out = 'Usage: chmod <755> <path>';
+      } else {
+        const target: string = this.normalizePath(arg2);
+        const res: SftpActionResult = await this.chmodPath(this.host, target, arg1);
+        out = res.ok ? `mode of ${target} changed to ${arg1}` : `chmod: ${res.error}`;
       }
     } else if (bin === 'rm') {
       let rawTarget: string = '';
@@ -350,19 +444,21 @@ export class MockShellTransport implements ITerminalTransport {
     } else if (trimmed === 'systemctl status nginx') {
       if (state.nginxHealthy) {
         out =
-          '● nginx.service - A high performance web server\n' +
+          '[OK] nginx.service - A high performance web server\n' +
           '   Loaded: loaded (/lib/systemd/system/nginx.service; enabled)\n' +
-          '   Active: active (running) since Mon 2026-11-30 02:59:10 CST';
+          '   Active: active (running) since Mon 2026-11-30 14:18:10 CST';
       } else {
         out =
-          '× nginx.service - A high performance web server\n' +
+          '[ERROR] nginx.service - A high performance web server\n' +
           '   Loaded: loaded (/lib/systemd/system/nginx.service; enabled)\n' +
           '   Active: failed (Result: exit-code)\n' +
           '  Process: ExecStart=/usr/sbin/nginx (code=exited, status=1/FAILURE) - upstream 502 / disk full';
       }
-    } else if (trimmed === 'systemctl restart nginx' || trimmed === 'nginx -t && systemctl reload nginx') {
+    } else if (trimmed === 'systemctl restart nginx' || trimmed === 'systemctl reload nginx') {
       state.nginxHealthy = true;
       out = '[OK] nginx configuration test is successful.\n[OK] nginx.service restarted -> active (running).';
+    } else if (bin === 'nginx' && arg1 === '-t') {
+      out = '[OK] nginx: the configuration file /etc/nginx/nginx.conf syntax is ok';
     } else if (bin === 'echo') {
       out = trimmed.length > 5 ? trimmed.substring(5) : '';
     } else {
@@ -432,6 +528,74 @@ export class MockShellTransport implements ITerminalTransport {
       permissions: 'drwxr-xr-x',
       modifiedAt: Date.now(),
       content: ''
+    });
+    return { ok: true, error: '' };
+  }
+
+  async renamePath(host: HostItem, oldPath: string, newPath: string): Promise<SftpActionResult> {
+    const state: SandboxState = MockShellTransport.getOrCreateState(host);
+    const oldItem: RemoteFileItem | undefined = state.files.get(oldPath);
+    if (oldItem === undefined) {
+      return { ok: false, error: '原路径不存在' };
+    }
+    if (state.files.has(newPath)) {
+      return { ok: false, error: '目标名称已存在' };
+    }
+    const newName: string = this.getBaseName(newPath);
+    state.files.delete(oldPath);
+    state.files.set(newPath, {
+      name: newName,
+      path: newPath,
+      isDir: oldItem.isDir,
+      size: oldItem.size,
+      permissions: oldItem.permissions,
+      modifiedAt: Date.now(),
+      content: oldItem.content
+    });
+    if (oldItem.isDir) {
+      const prefix: string = `${oldPath}/`;
+      const moves: RemoteFileItem[] = [];
+      state.files.forEach((child: RemoteFileItem, k: string) => {
+        if (k.startsWith(prefix)) {
+          moves.push(child);
+        }
+      });
+      for (let i = 0; i < moves.length; i++) {
+        const ch: RemoteFileItem = moves[i];
+        state.files.delete(ch.path);
+        const movedPath: string = `${newPath}/${ch.path.substring(prefix.length)}`;
+        state.files.set(movedPath, {
+          name: ch.name,
+          path: movedPath,
+          isDir: ch.isDir,
+          size: ch.size,
+          permissions: ch.permissions,
+          modifiedAt: ch.modifiedAt,
+          content: ch.content
+        });
+      }
+    }
+    return { ok: true, error: '' };
+  }
+
+  async chmodPath(host: HostItem, path: string, octalMode: string): Promise<SftpActionResult> {
+    const cleanMode: string = octalMode.trim();
+    if (!/^[0-7]{3}$/.test(cleanMode)) {
+      return { ok: false, error: '权限格式应为 3 位八进制数字（如 755）' };
+    }
+    const state: SandboxState = MockShellTransport.getOrCreateState(host);
+    const existing: RemoteFileItem | undefined = state.files.get(path);
+    if (existing === undefined) {
+      return { ok: false, error: '目标不存在' };
+    }
+    state.files.set(path, {
+      name: existing.name,
+      path: existing.path,
+      isDir: existing.isDir,
+      size: existing.size,
+      permissions: this.formatOctalPerms(existing.isDir, cleanMode),
+      modifiedAt: Date.now(),
+      content: existing.content
     });
     return { ok: true, error: '' };
   }

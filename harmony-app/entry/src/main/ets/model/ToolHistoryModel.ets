@@ -1,4 +1,4 @@
-export type ToolType = 'probe' | 'chmod' | 'cron' | 'cidr' | 'hash';
+export type ToolType = 'probe' | 'chmod' | 'cron' | 'cidr' | 'hash' | 'base';
 
 export interface ToolHistoryItem {
   id: number;

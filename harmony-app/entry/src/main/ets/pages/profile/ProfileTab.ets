@@ -1,6 +1,6 @@
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
-import { AppColors, Routes } from '../../common/Constants';
+import { AppColors, CARD_SHADOW, Routes } from '../../common/Constants';
 import { copyToClipboard, openExternalUrl, showToast } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
 import { CommandBugDao } from '../../database/CommandBugDao';
@@ -16,11 +16,11 @@ export struct ProfileTab {
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
   @State profile: ProfileInfo = {
-    name: 'OpsPocket 开发者',
+    name: 'OpsPocket',
     role: 'HarmonyOS / Linux 全栈运维',
-    githubUser: 'opspocket-dev',
-    githubUrl: 'https://github.com/opspocket-dev',
-    repoUrl: 'https://github.com/opspocket-dev/OpsPocket'
+    githubUser: '1738348785',
+    githubUrl: 'https://github.com/1738348785',
+    repoUrl: 'https://github.com/1738348785/OpsPocket'
   };
   @State hostCount: number = 0;
   @State snippetCount: number = 0;
@@ -149,6 +149,7 @@ export struct ProfileTab {
         .padding(16)
         .backgroundColor(AppColors.BG_CARD)
         .borderRadius(14)
+        .shadow(CARD_SHADOW)
         .alignItems(HorizontalAlign.Start)
 
         // RdbStore Live Stats

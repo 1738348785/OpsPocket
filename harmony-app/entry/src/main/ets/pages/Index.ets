@@ -18,20 +18,25 @@ struct Index {
 
   @Builder
   TabBarItem(index: number, iconText: string, label: string) {
-    Column({ space: 2 }) {
+    Column({ space: 3 }) {
       Text(iconText)
-        .fontSize(16)
+        .fontSize(12)
         .fontWeight(FontWeight.Bold)
+        .fontFamily('monospace')
+        .padding({ left: 10, right: 10, top: 3, bottom: 3 })
+        .borderRadius(12)
+        .backgroundColor(this.currentIndex === index ? AppColors.PRIMARY_LIGHT : Color.Transparent)
         .fontColor(this.currentIndex === index ? AppColors.PRIMARY : AppColors.TEXT_MUTED)
       Text(label)
         .fontSize(11)
-        .fontWeight(this.currentIndex === index ? FontWeight.Medium : FontWeight.Normal)
+        .fontWeight(this.currentIndex === index ? FontWeight.Bold : FontWeight.Normal)
         .fontColor(this.currentIndex === index ? AppColors.PRIMARY : AppColors.TEXT_MUTED)
     }
     .width('100%')
     .height('100%')
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
+    .border({ width: { top: 0.5 }, color: AppColors.BORDER })
   }
 
   build() {
@@ -61,7 +66,7 @@ struct Index {
       }
       .tabBar(this.TabBarItem(4, '@', '我的'))
     }
-    .barHeight(56)
+    .barHeight(60)
     .barBackgroundColor(AppColors.BG_CARD)
     .backgroundColor(AppColors.BG_PAGE)
     .onChange((idx: number) => {

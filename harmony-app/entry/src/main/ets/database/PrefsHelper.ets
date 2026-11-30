@@ -69,11 +69,11 @@ export class PrefsHelper {
       await this.setString('run_mode', 'sandbox');
       await this.setNumber('terminal_font_size', 13);
       await this.setBoolean('simulate_load_error', false);
-      await this.setString('profile_name', 'OpsPocket 开发者');
+      await this.setString('profile_name', 'OpsPocket');
       await this.setString('profile_role', 'HarmonyOS / Linux 全栈运维');
-      await this.setString('profile_github_user', 'opspocket-dev');
-      await this.setString('profile_github_url', 'https://github.com/opspocket-dev');
-      await this.setString('repo_url', 'https://github.com/opspocket-dev/OpsPocket');
+      await this.setString('profile_github_user', '1738348785');
+      await this.setString('profile_github_url', 'https://github.com/1738348785');
+      await this.setString('repo_url', 'https://github.com/1738348785/OpsPocket');
       await this.setBoolean('prefs_seeded', true);
     }
   }
@@ -201,11 +201,11 @@ export class PrefsHelper {
 
   async getProfileInfo(): Promise<ProfileInfo> {
     return {
-      name: await this.getString('profile_name', 'OpsPocket 开发者'),
+      name: await this.getString('profile_name', 'OpsPocket'),
       role: await this.getString('profile_role', 'HarmonyOS / Linux 全栈运维'),
-      githubUser: await this.getString('profile_github_user', 'opspocket-dev'),
-      githubUrl: await this.getString('profile_github_url', 'https://github.com/opspocket-dev'),
-      repoUrl: await this.getString('repo_url', 'https://github.com/opspocket-dev/OpsPocket')
+      githubUser: await this.getString('profile_github_user', '1738348785'),
+      githubUrl: await this.getString('profile_github_url', 'https://github.com/1738348785'),
+      repoUrl: await this.getString('repo_url', 'https://github.com/1738348785/OpsPocket')
     };
   }
 
