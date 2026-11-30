@@ -157,6 +157,15 @@ export struct HostListTab {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
+        Button('网关')
+          .height(34)
+          .fontSize(12)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textPrimary)
+          .onClick(() => {
+            router.pushUrl({ url: Routes.SSH_GATEWAY });
+          })
+
         Button('搜索')
           .height(34)
           .fontSize(12)

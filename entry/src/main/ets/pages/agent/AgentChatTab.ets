@@ -13,7 +13,8 @@ import {
   isLocalApiEndpoint
 } from '../../model/AgentModel';
 import { AgentReply, AgentService } from '../../services/AgentService';
-import { DangerCommandDialog } from '../../components/EditConfirmDialog';
+import { DangerCommandDialog, SessionRenameDialog } from '../../components/EditConfirmDialog';
+import { EmptyStateView } from '../../components/CommonStateViews';
 
 interface ContentBlock {
   isCode: boolean;
@@ -44,6 +45,7 @@ export struct AgentChatTab {
 
   private scroller: Scroller = new Scroller();
   private dangerDialog: CustomDialogController | null = null;
+  private renameDialog: CustomDialogController | null = null;
   private readonly quickPrompts: QuickPromptItem[] = [
     { label: '查主机与沙箱', prompt: '帮我查看当前有哪些主机和沙箱' },
     { label: '未解决故障', prompt: '有哪些未解决的排查中故障？' },
@@ -81,6 +83,16 @@ export struct AgentChatTab {
         ? '云端模式'
         : '离线模式';
       this.sessions = await ChatDao.listSessions();
+      let foundActive: boolean = false;
+      for (let i = 0; i < this.sessions.length; i++) {
+        if (this.sessions[i].sessionId === this.currentSessionId) {
+          foundActive = true;
+          break;
+        }
+      }
+      if (!foundActive && this.sessions.length > 0) {
+        this.currentSessionId = this.sessions[0].sessionId;
+      }
       this.messages = await ChatDao.queryMessages(this.currentSessionId, 120);
       setTimeout(() => {
         this.scroller.scrollEdge(Edge.Bottom);
@@ -105,7 +117,7 @@ export struct AgentChatTab {
       id: 0,
       sessionId: newId,
       role: 'assistant',
-      content: `已开启新会话「${newId}」。支持多轮上下文追问、本地主机/排错/端口探测工具调用与一键命令执行。`,
+      content: `已开启新会话「${newId}」，可直接输入想排查的问题或调用本地工具。`,
       toolCallsJson: '[]',
       suggestedCommand: '',
       createdAt: Date.now()
@@ -114,16 +126,51 @@ export struct AgentChatTab {
     showToast(`已切换到 ${newId}`);
   }
 
-  private async deleteSession(sid: string): Promise<void> {
-    if (sid === 'default') {
-      return;
-    }
-    await ChatDao.clearSession(sid);
-    if (this.currentSessionId === sid) {
-      this.currentSessionId = 'default';
+  private async deleteSession(sess: ChatSessionSummary): Promise<void> {
+    await ChatDao.clearSession(sess.sessionId);
+    const remaining: ChatSessionSummary[] = await ChatDao.listSessions();
+    if (this.currentSessionId === sess.sessionId) {
+      this.currentSessionId = remaining.length > 0 ? remaining[0].sessionId : '会话-1';
     }
     await this.loadState();
-    showToast(`已删除 ${sid}`);
+    showToast(`已删除 ${sess.title}`);
+  }
+
+  private openRenameSessionDialog(sess: ChatSessionSummary): void {
+    this.renameDialog = new CustomDialogController({
+      builder: SessionRenameDialog({
+        initialName: sess.title,
+        onConfirm: async (newName: string) => {
+          if (sess.messageCount === 0) {
+            this.currentSessionId = newName;
+            await ChatDao.insert({
+              id: 0,
+              sessionId: newName,
+              role: 'assistant',
+              content: `已创建会话「${newName}」。`,
+              toolCallsJson: '[]',
+              suggestedCommand: '',
+              createdAt: Date.now()
+            });
+            await this.loadState();
+            showToast(`已重命名为 ${newName}`);
+            return;
+          }
+          const ok: boolean = await ChatDao.renameSession(sess.sessionId, newName);
+          if (!ok) {
+            showToast('重命名失败：名称重复或无效');
+            return;
+          }
+          if (this.currentSessionId === sess.sessionId) {
+            this.currentSessionId = newName;
+          }
+          await this.loadState();
+          showToast(`已重命名为 ${newName}`);
+        }
+      }),
+      autoCancel: true
+    });
+    this.renameDialog.open();
   }
 
   private parseToolCalls(raw: string): ToolCallRecord[] {
@@ -286,33 +333,13 @@ export struct AgentChatTab {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Button('模型/网关')
+        Button('模型配置')
           .height(34)
           .fontSize(12)
           .backgroundColor(this.palette().primaryLight)
           .fontColor(this.palette().primary)
           .onClick(() => {
             router.pushUrl({ url: Routes.MODEL_CONFIG });
-          })
-
-        Button('清空')
-          .height(34)
-          .fontSize(12)
-          .backgroundColor(this.palette().bgInput)
-          .fontColor(this.palette().textSecondary)
-          .onClick(async () => {
-            await ChatDao.clearSession(this.currentSessionId);
-            await ChatDao.insert({
-              id: 0,
-              sessionId: this.currentSessionId,
-              role: 'assistant',
-              content: '当前会话已清空。请告诉我你想排查的服务器故障或需要的运维操作。',
-              toolCallsJson: '[]',
-              suggestedCommand: '',
-              createdAt: Date.now()
-            });
-            await this.loadState();
-            showToast('对话记录已清空');
           })
       }
       .width('100%')
@@ -356,15 +383,21 @@ export struct AgentChatTab {
                       this.loadState();
                     })
 
-                    if (sess.sessionId !== 'default') {
-                      Text('×')
-                        .fontSize(14)
-                        .fontColor(AppColors.DANGER)
-                        .padding({ left: 6, right: 4 })
-                        .onClick(() => {
-                          this.deleteSession(sess.sessionId);
-                        })
-                    }
+                    Text('改名')
+                      .fontSize(11)
+                      .fontColor(this.palette().textSecondary)
+                      .padding({ left: 4, right: 4 })
+                      .onClick(() => {
+                        this.openRenameSessionDialog(sess);
+                      })
+
+                    Text('×')
+                      .fontSize(14)
+                      .fontColor(AppColors.DANGER)
+                      .padding({ left: 4, right: 4 })
+                      .onClick(() => {
+                        this.deleteSession(sess);
+                      })
                   }
                   .width('100%')
                   .padding(10)
@@ -414,15 +447,22 @@ export struct AgentChatTab {
                     this.currentSessionId = sess.sessionId;
                     this.loadState();
                   })
-                if (sess.sessionId !== 'default') {
-                  Text('×')
-                    .fontSize(13)
+                if (this.currentSessionId === sess.sessionId) {
+                  Text('改名')
+                    .fontSize(10)
                     .padding({ left: 4, right: 2 })
-                    .fontColor(this.currentSessionId === sess.sessionId ? Color.White : AppColors.DANGER)
+                    .fontColor('#DBEAFE')
                     .onClick(() => {
-                      this.deleteSession(sess.sessionId);
+                      this.openRenameSessionDialog(sess);
                     })
                 }
+                Text('×')
+                  .fontSize(13)
+                  .padding({ left: 4, right: 2 })
+                  .fontColor(this.currentSessionId === sess.sessionId ? Color.White : AppColors.DANGER)
+                  .onClick(() => {
+                    this.deleteSession(sess);
+                  })
               }
               .padding({ left: 10, right: 10, top: 5, bottom: 5 })
               .borderRadius(14)
@@ -447,7 +487,19 @@ export struct AgentChatTab {
   @Builder
   ChatWorkspacePane() {
     Column() {
-      List({ space: 10, scroller: this.scroller }) {
+      if (this.messages.length === 0) {
+        Column() {
+          EmptyStateView({
+            title: '当前会话暂无消息',
+            subtitle: '在下方输入问题或点击快捷提示即可开始对话'
+          })
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .padding(14)
+      } else {
+        List({ space: 10, scroller: this.scroller }) {
         ForEach(this.messages, (msg: ChatMessageItem) => {
           ListItem() {
             Column({ space: 8 }) {
@@ -583,9 +635,10 @@ export struct AgentChatTab {
             .alignItems(HorizontalAlign.Start)
           }
         }, (msg: ChatMessageItem) => `${msg.id}_${msg.createdAt}`)
+        }
+        .layoutWeight(1)
+        .padding({ left: 14, right: 14, top: 4, bottom: 8 })
       }
-      .layoutWeight(1)
-      .padding({ left: 14, right: 14, top: 4, bottom: 8 })
 
       if (this.lastError !== '') {
         Row({ space: 8 }) {

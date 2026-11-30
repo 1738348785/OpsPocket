@@ -27,7 +27,6 @@ export interface ChatSessionSummary {
 export interface ModelProfileItem {
   id: string;
   name: string;
-  provider: string;
   baseUrl: string;
   apiKey: string;
   modelName: string;
@@ -35,20 +34,18 @@ export interface ModelProfileItem {
   cachedModels?: string[];
 }
 
-export interface EndpointPreset {
+export interface ApiUrlPreset {
   label: string;
-  provider: string;
   baseUrl: string;
-  requiresKey: boolean;
 }
 
-export const API_ENDPOINT_PRESETS: EndpointPreset[] = [
-  { label: 'DeepSeek', provider: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', requiresKey: true },
-  { label: 'OpenAI', provider: 'OpenAI', baseUrl: 'https://api.openai.com/v1', requiresKey: true },
-  { label: '通义千问', provider: 'Aliyun DashScope', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', requiresKey: true },
-  { label: '硅基流动', provider: 'SiliconFlow', baseUrl: 'https://api.siliconflow.cn/v1', requiresKey: true },
-  { label: 'OpenRouter', provider: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', requiresKey: true },
-  { label: 'Ollama', provider: 'Ollama', baseUrl: 'http://10.0.2.2:11434/v1', requiresKey: false }
+export const API_URL_PRESETS: ApiUrlPreset[] = [
+  { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1' },
+  { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
+  { label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  { label: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1' },
+  { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' },
+  { label: 'Ollama', baseUrl: 'http://10.0.2.2:11434/v1' }
 ];
 
 export interface ProfileInfo {
@@ -156,7 +153,6 @@ export function cloneModelProfile(src: ModelProfileItem): ModelProfileItem {
   return {
     id: src.id,
     name: src.name,
-    provider: src.provider,
     baseUrl: src.baseUrl,
     apiKey: src.apiKey,
     modelName: src.modelName,

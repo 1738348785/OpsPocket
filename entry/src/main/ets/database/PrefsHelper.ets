@@ -28,7 +28,6 @@ export class PrefsHelper {
         {
           id: 'deepseek',
           name: 'DeepSeek',
-          provider: 'DeepSeek',
           baseUrl: 'https://api.deepseek.com/v1',
           apiKey: '',
           modelName: '',
@@ -167,7 +166,6 @@ export class PrefsHelper {
         normalized.push({
           id: item.id,
           name: item.name,
-          provider: item.provider,
           baseUrl: item.baseUrl,
           apiKey: item.apiKey,
           modelName: item.modelName,

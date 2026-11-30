@@ -635,7 +635,7 @@ export class RdbHelper {
     const welcomeMsg: relationalStore.ValuesBucket = {
       'session_id': 'default',
       'role': 'assistant',
-      'content': '你好！我是 OpsPocket AI 运维 Agent。\n\n你可以直接向我提问，例如：\n• 「帮我查看当前有哪些主机和沙箱」\n• 「分析一下 Nginx 502 和磁盘 98% 怎么排查」\n• 「帮我查一下端口占用的命令」\n• 「把刚才的问题记录到排错日志」\n\n支持任意 OpenAI 兼容接口（可点击「模型/网关」动态拉取可用模型列表并切换）及本地离线命令引擎。',
+      'content': '你好！我是 OpsPocket AI 运维 Agent。\n\n你可以直接向我提问，例如：\n• 「帮我查看当前有哪些主机和沙箱」\n• 「分析一下 Nginx 502 和磁盘 98% 怎么排查」\n• 「帮我查一下端口占用的命令」\n• 「把刚才的问题记录到排错日志」\n\n支持任意 OpenAI 兼容接口（可点击右上角「模型配置」动态拉取可用模型列表并切换）及本地离线命令引擎。',
       'tool_calls_json': '[]',
       'suggested_command': 'df -h && systemctl status nginx',
       'created_at': now

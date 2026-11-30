@@ -371,10 +371,10 @@ export struct ProfileTab {
 
         Row({ space: 10 }) {
           Column({ space: 2 }) {
-            Text('模型 API 与 SSH 网关')
+            Text('大模型 API 配置')
               .fontSize(14)
               .fontColor(this.palette().textPrimary)
-            Text('配置大模型 API Key 与网关地址')
+            Text('配置 OpenAI 兼容地址、API Key 并拉取模型')
               .fontSize(11)
               .fontColor(this.palette().textMuted)
           }
@@ -389,6 +389,30 @@ export struct ProfileTab {
         .padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .onClick(() => {
           router.pushUrl({ url: Routes.MODEL_CONFIG });
+        })
+
+        Divider().color(this.palette().border).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('WebSocket-SSH 网关')
+              .fontSize(14)
+              .fontColor(this.palette().textPrimary)
+            Text('配置 ssh-bridge 网关地址、Token 与连通测试')
+              .fontSize(11)
+              .fontColor(this.palette().textMuted)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Text('›')
+            .fontSize(18)
+            .fontColor(this.palette().textMuted)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .onClick(() => {
+          router.pushUrl({ url: Routes.SSH_GATEWAY });
         })
       }
       .width('100%')

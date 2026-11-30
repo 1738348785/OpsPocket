@@ -2,8 +2,8 @@ import { AppColors } from '../common/Constants';
 import { ThemePalette, getPalette } from '../common/ThemeManager';
 import { AuthType, HostItem, HostMode, createDefaultHost } from '../model/HostModel';
 import {
-  API_ENDPOINT_PRESETS,
-  EndpointPreset,
+  API_URL_PRESETS,
+  ApiUrlPreset,
   ModelFetchResult,
   ModelProfileItem,
   ProfileInfo
@@ -515,7 +515,6 @@ export struct ModelProfileDialog {
   initialModel: ModelProfileItem = {
     id: '',
     name: '',
-    provider: '',
     baseUrl: '',
     apiKey: '',
     modelName: '',
@@ -525,7 +524,6 @@ export struct ModelProfileDialog {
   onConfirm: (updated: ModelProfileItem) => void = () => {};
 
   @State draftName: string = '';
-  @State draftProvider: string = 'OpenAI Compatible';
   @State draftBaseUrl: string = '';
   @State draftApiKey: string = '';
   @State draftModelName: string = '';
@@ -537,7 +535,6 @@ export struct ModelProfileDialog {
 
   aboutToAppear(): void {
     this.draftName = this.initialModel.name;
-    this.draftProvider = this.initialModel.provider !== '' ? this.initialModel.provider : 'OpenAI Compatible';
     this.draftBaseUrl = this.initialModel.baseUrl;
     this.draftApiKey = this.initialModel.apiKey;
     this.draftModelName = this.initialModel.modelName;
@@ -593,15 +590,41 @@ export struct ModelProfileDialog {
 
   build() {
     Column({ space: 10 }) {
-      Text(this.isCreate ? '添加模型接口配置' : '编辑模型接口配置')
+      Text(this.isCreate ? '添加大模型接口' : '编辑大模型接口')
         .fontSize(17)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.palette().textPrimary)
 
-      // Quick endpoint fill (BaseURL only, no hardcoded stale model versions)
+      Row({ space: 8 }) {
+        TextInput({ placeholder: '配置名称（如 DeepSeek）', text: this.draftName })
+          .layoutWeight(2)
+          .height(38)
+          .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
+          .backgroundColor(this.palette().bgInput)
+          .onChange((val: string) => {
+            this.draftName = val;
+          })
+        TextInput({ placeholder: '温度 0.3', text: this.draftTemp })
+          .layoutWeight(1)
+          .height(38)
+          .fontColor(this.palette().textPrimary)
+          .placeholderColor(this.palette().textMuted)
+          .backgroundColor(this.palette().bgInput)
+          .onChange((val: string) => {
+            this.draftTemp = val;
+          })
+      }
+
+      // API address presets only
+      Text('API 地址预设（OpenAI 兼容接口）')
+        .width('100%')
+        .fontSize(11)
+        .fontColor(this.palette().textMuted)
+
       Scroll() {
         Row({ space: 6 }) {
-          ForEach(API_ENDPOINT_PRESETS, (preset: EndpointPreset) => {
+          ForEach(API_URL_PRESETS, (preset: ApiUrlPreset) => {
             Text(preset.label)
               .fontSize(11)
               .padding({ left: 9, right: 9, top: 4, bottom: 4 })
@@ -617,48 +640,19 @@ export struct ModelProfileDialog {
                   : this.palette().textSecondary
               )
               .onClick(() => {
-                this.draftProvider = preset.provider;
                 this.draftBaseUrl = preset.baseUrl;
                 if (this.draftName.trim() === '') {
                   this.draftName = preset.label;
                 }
               })
-          }, (preset: EndpointPreset) => preset.label)
+          }, (preset: ApiUrlPreset) => preset.label)
         }
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
       .width('100%')
 
-      TextInput({ placeholder: '配置名称（如 DeepSeek / 公司网关）', text: this.draftName })
-        .height(38)
-        .fontColor(this.palette().textPrimary)
-        .placeholderColor(this.palette().textMuted)
-        .backgroundColor(this.palette().bgInput)
-        .onChange((val: string) => {
-          this.draftName = val;
-        })
-      Row({ space: 8 }) {
-        TextInput({ placeholder: '服务商标识', text: this.draftProvider })
-          .layoutWeight(2)
-          .height(38)
-          .fontColor(this.palette().textPrimary)
-          .placeholderColor(this.palette().textMuted)
-          .backgroundColor(this.palette().bgInput)
-          .onChange((val: string) => {
-            this.draftProvider = val;
-          })
-        TextInput({ placeholder: '温度 0.3', text: this.draftTemp })
-          .layoutWeight(1)
-          .height(38)
-          .fontColor(this.palette().textPrimary)
-          .placeholderColor(this.palette().textMuted)
-          .backgroundColor(this.palette().bgInput)
-          .onChange((val: string) => {
-            this.draftTemp = val;
-          })
-      }
-      TextInput({ placeholder: 'Base URL（OpenAI 兼容，如 https://api.deepseek.com/v1）', text: this.draftBaseUrl })
+      TextInput({ placeholder: 'Base URL（如 https://api.deepseek.com/v1）', text: this.draftBaseUrl })
         .height(38)
         .fontColor(this.palette().textPrimary)
         .placeholderColor(this.palette().textMuted)
@@ -773,7 +767,6 @@ export struct ModelProfileDialog {
             this.onConfirm({
               id: finalId,
               name: this.draftName.trim(),
-              provider: this.draftProvider.trim() === '' ? 'OpenAI Compatible' : this.draftProvider.trim(),
               baseUrl: this.draftBaseUrl.trim(),
               apiKey: this.draftApiKey.trim(),
               modelName: this.draftModelName.trim(),
@@ -1142,6 +1135,65 @@ export struct ImportBackupDialog {
     }
     .width('100%')
     .constraintSize({ maxWidth: 640 })
+    .padding(18)
+    .backgroundColor(this.palette().bgCard)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct SessionRenameDialog {
+  @StorageProp('darkMode') isDark: boolean = false;
+  controller?: CustomDialogController;
+  initialName: string = '';
+  onConfirm: (newName: string) => void = () => {};
+  @State draftName: string = '';
+
+  aboutToAppear(): void {
+    this.draftName = this.initialName;
+  }
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
+
+  build() {
+    Column({ space: 12 }) {
+      Text('重命名会话')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.palette().textPrimary)
+      TextInput({ placeholder: '输入新的会话名称', text: this.draftName })
+        .height(40)
+        .fontColor(this.palette().textPrimary)
+        .placeholderColor(this.palette().textMuted)
+        .backgroundColor(this.palette().bgInput)
+        .onChange((val: string) => {
+          this.draftName = val;
+        })
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textSecondary)
+          .onClick(() => {
+            this.controller?.close();
+          })
+        Button('保存')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(this.palette().primary)
+          .fontColor(Color.White)
+          .enabled(this.draftName.trim() !== '' && this.draftName.trim() !== this.initialName)
+          .onClick(() => {
+            this.onConfirm(this.draftName.trim());
+            this.controller?.close();
+          })
+      }
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
     .padding(18)
     .backgroundColor(this.palette().bgCard)
     .borderRadius(16)

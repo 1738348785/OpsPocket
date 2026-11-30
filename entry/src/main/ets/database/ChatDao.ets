@@ -65,13 +65,43 @@ export class ChatDao {
     }
     if (summaries.length === 0) {
       summaries.push({
-        sessionId: 'default',
-        title: '默认运维会话',
+        sessionId: '会话-1',
+        title: '会话-1',
         messageCount: 0,
         lastTime: Date.now()
       });
     }
     return summaries;
+  }
+
+  static async renameSession(oldSessionId: string, newTitle: string): Promise<boolean> {
+    const cleanNew: string = newTitle.trim();
+    if (cleanNew === '' || cleanNew === '默认运维会话' && oldSessionId === 'default') {
+      return false;
+    }
+    if (cleanNew === oldSessionId) {
+      return true;
+    }
+    const store: relationalStore.RdbStore = RdbHelper.getInstance().getStore();
+    const checkRs: relationalStore.ResultSet = await store.querySql(
+      'SELECT COUNT(*) AS cnt FROM chat_message WHERE session_id = ?',
+      [cleanNew]
+    );
+    try {
+      if (checkRs.goToFirstRow()) {
+        const cnt: number = checkRs.getLong(0);
+        if (cnt > 0) {
+          return false;
+        }
+      }
+    } finally {
+      checkRs.close();
+    }
+    await store.executeSql(
+      'UPDATE chat_message SET session_id = ? WHERE session_id = ?',
+      [cleanNew, oldSessionId]
+    );
+    return true;
   }
 
   static async search(keyword: string): Promise<ChatMessageItem[]> {

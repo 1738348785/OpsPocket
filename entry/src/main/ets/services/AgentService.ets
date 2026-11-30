@@ -534,7 +534,7 @@ export class AgentService {
       content:
         `【离线智能引擎】已收到请求：「${prompt}」\n\n` +
         `本地知识库检索：\n${searchRec.resultSummary}\n\n` +
-        '提示：在「模型与网关配置」填写 BaseURL 与 API Key、拉取并选择模型后开启真实云端模式，即可连接真实大模型执行完整 Tool Calling。',
+        '提示：在「模型配置」填写 BaseURL 与 API Key、拉取并选择模型后开启真实云端模式，即可连接真实大模型执行完整 Tool Calling。',
       suggestedCommand: 'df -h && free -m',
       toolCalls: calls,
       errorMessage: ''
@@ -694,7 +694,7 @@ export class AgentService {
         content: '',
         suggestedCommand: '',
         toolCalls: [],
-        errorMessage: '已开启真实联机模式，但尚未选择模型。请前往「模型/网关配置」点击「获取模型」选择具体模型。'
+        errorMessage: '已开启真实联机模式，但尚未选择模型。请前往「模型配置」点击「获取模型」选择具体模型。'
       };
     }
 

@@ -5,7 +5,6 @@ import { showToast } from '../../common/Utils';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { ModelFetchResult, ModelProfileItem, isLocalApiEndpoint } from '../../model/AgentModel';
 import { AgentService } from '../../services/AgentService';
-import { WsSshTransport } from '../../services/WsSshTransport';
 import { ModelProfileDialog } from '../../components/EditConfirmDialog';
 import { EmptyStateView } from '../../components/CommonStateViews';
 
@@ -16,15 +15,11 @@ struct ModelConfigPage {
   @State models: ModelProfileItem[] = [];
   @State activeModelId: string = '';
   @State runMode: string = 'sandbox';
-  @State bridgeUrl: string = '';
-  @State bridgeToken: string = '';
   @State isTesting: boolean = false;
   @State testResult: string = '';
   @State fetchingCardId: string = '';
   @State expandedCardId: string = '';
   @State modelFilter: string = '';
-  @State isTestingBridge: boolean = false;
-  @State bridgeTestResult: string = '';
 
   private dialogController: CustomDialogController | null = null;
 
@@ -41,8 +36,6 @@ struct ModelConfigPage {
     this.models = await prefs.getModels();
     this.activeModelId = await prefs.getActiveModelId();
     this.runMode = await prefs.getRunMode();
-    this.bridgeUrl = await prefs.getBridgeUrl();
-    this.bridgeToken = await prefs.getBridgeToken();
   }
 
   private openModelDialog(target: ModelProfileItem, isCreate: boolean): void {
@@ -100,7 +93,6 @@ struct ModelConfigPage {
     const updatedItem: ModelProfileItem = {
       id: item.id,
       name: item.name,
-      provider: item.provider,
       baseUrl: item.baseUrl,
       apiKey: item.apiKey,
       modelName: item.modelName !== '' ? item.modelName : res.models[0],
@@ -123,7 +115,6 @@ struct ModelConfigPage {
     const updatedItem: ModelProfileItem = {
       id: item.id,
       name: item.name,
-      provider: item.provider,
       baseUrl: item.baseUrl,
       apiKey: item.apiKey,
       modelName: chosenModel,
@@ -172,15 +163,15 @@ struct ModelConfigPage {
     Column() {
       // Header
       Row({ space: 10 }) {
-        Button('返回')
+        Button('‹ 返回')
           .height(34)
-          .fontSize(12)
+          .fontSize(13)
           .backgroundColor(this.palette().bgInput)
           .fontColor(this.palette().textPrimary)
           .onClick(() => {
             router.back();
           })
-        Text('模型 API 与 SSH 网关配置')
+        Text('大模型 API 配置')
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.palette().textPrimary)
@@ -195,7 +186,6 @@ struct ModelConfigPage {
             this.openModelDialog({
               id: '',
               name: '',
-              provider: 'OpenAI Compatible',
               baseUrl: 'https://api.deepseek.com/v1',
               apiKey: '',
               modelName: '',
@@ -207,6 +197,7 @@ struct ModelConfigPage {
       .width('100%')
       .padding({ left: 14, right: 14, top: 12, bottom: 10 })
       .backgroundColor(this.palette().bgCard)
+      .border({ width: { bottom: 0.5 }, color: this.palette().border })
 
       Scroll() {
         Column({ space: 14 }) {
@@ -219,7 +210,7 @@ struct ModelConfigPage {
                 .fontColor(this.palette().textPrimary)
               Text(
                 this.runMode === 'live'
-                  ? '已开启：将请求当前启用的模型接口（/chat/completions）'
+                  ? '已开启：将请求当前启用的 OpenAI 兼容接口'
                   : '未开启：当前使用本地离线引擎，配好接口与模型后可在此打开'
               )
                 .fontSize(11)
@@ -241,26 +232,21 @@ struct ModelConfigPage {
           .borderRadius(12)
           .shadow(getCardShadow(this.isDark))
 
-          // Model Profiles Section
-          Row() {
-            Text('大模型接口（支持 /models 动态拉取）')
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.palette().textPrimary)
-              .layoutWeight(1)
-          }
-          .width('100%')
+          Text('模型接口列表（OpenAI 兼容，支持 /models 拉取）')
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.palette().textPrimary)
+            .width('100%')
 
           if (this.models.length === 0) {
             EmptyStateView({
               title: '暂无模型接口配置',
-              subtitle: '点击右上角「+ 接口」添加任意 OpenAI 兼容服务并拉取模型',
+              subtitle: '点击右上角「+ 接口」添加 OpenAI 兼容服务并拉取模型',
               actionLabel: '添加模型接口',
               onAction: () => {
                 this.openModelDialog({
                   id: '',
                   name: '',
-                  provider: 'OpenAI Compatible',
                   baseUrl: 'https://api.deepseek.com/v1',
                   apiKey: '',
                   modelName: '',
@@ -291,8 +277,8 @@ struct ModelConfigPage {
 
               Text(
                 item.modelName.trim() !== ''
-                  ? `${item.provider} · 模型: ${item.modelName} · temp=${item.temperature}`
-                  : `${item.provider} · 尚未选择模型（请点击「获取模型」）`
+                  ? `模型: ${item.modelName} · temp=${item.temperature}`
+                  : '尚未选择模型（请点击「获取模型」）'
               )
                 .fontSize(12)
                 .fontColor(item.modelName.trim() !== '' ? this.palette().textSecondary : AppColors.WARNING)
@@ -463,83 +449,6 @@ struct ModelConfigPage {
               .backgroundColor(this.palette().bgCard)
               .borderRadius(10)
           }
-
-          // SSH Bridge Section
-          Column({ space: 10 }) {
-            Text('WebSocket-SSH 轻量网关设置')
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.palette().textPrimary)
-            Text('模拟器访问宿主机服务请用 ws://10.0.2.2:8765，真机请填局域网 IP。')
-              .fontSize(12)
-              .fontColor(this.palette().textSecondary)
-
-            TextInput({ placeholder: '网关地址（如 ws://10.0.2.2:8765）', text: this.bridgeUrl })
-              .height(40)
-              .fontColor(this.palette().textPrimary)
-              .placeholderColor(this.palette().textMuted)
-              .backgroundColor(this.palette().bgInput)
-              .onChange((val: string) => {
-                this.bridgeUrl = val;
-              })
-
-            TextInput({ placeholder: 'Bridge Token (X-Bridge-Token)', text: this.bridgeToken })
-              .height(40)
-              .type(InputType.Password)
-              .fontColor(this.palette().textPrimary)
-              .placeholderColor(this.palette().textMuted)
-              .backgroundColor(this.palette().bgInput)
-              .onChange((val: string) => {
-                this.bridgeToken = val;
-              })
-
-            Row({ space: 8 }) {
-              Button('保存网关配置')
-                .layoutWeight(1)
-                .height(38)
-                .fontSize(13)
-                .backgroundColor(this.palette().primary)
-                .fontColor(Color.White)
-                .enabled(this.bridgeUrl.trim() !== '')
-                .onClick(async () => {
-                  await PrefsHelper.getInstance().setBridgeUrl(this.bridgeUrl);
-                  await PrefsHelper.getInstance().setBridgeToken(this.bridgeToken);
-                  showToast('SSH 网关配置已保存');
-                })
-
-              Button(this.isTestingBridge ? '探测中...' : '测网关连通')
-                .height(38)
-                .fontSize(13)
-                .enabled(!this.isTestingBridge && this.bridgeUrl.trim() !== '')
-                .backgroundColor(this.palette().primaryLight)
-                .fontColor(this.palette().primary)
-                .onClick(async () => {
-                  this.isTestingBridge = true;
-                  this.bridgeTestResult = '正在请求 /health 检查网关连通性与 Token...';
-                  const msg: string = await WsSshTransport.testBridgeHealth(this.bridgeUrl, this.bridgeToken);
-                  this.isTestingBridge = false;
-                  this.bridgeTestResult = msg;
-                  showToast(msg);
-                })
-            }
-            .width('100%')
-
-            if (this.bridgeTestResult !== '') {
-              Text(this.bridgeTestResult)
-                .width('100%')
-                .padding(10)
-                .fontSize(12)
-                .fontColor(this.bridgeTestResult.includes('正常') ? AppColors.SUCCESS : this.palette().textSecondary)
-                .backgroundColor(this.palette().bgInput)
-                .borderRadius(8)
-            }
-          }
-          .width('100%')
-          .padding(14)
-          .backgroundColor(this.palette().bgCard)
-          .borderRadius(12)
-          .shadow(getCardShadow(this.isDark))
-          .alignItems(HorizontalAlign.Start)
         }
         .padding(14)
         .width('100%')

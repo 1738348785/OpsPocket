@@ -16,24 +16,26 @@
 4. **运维工具箱与数据便携闭环**
    - 原生 `TCPSocket` 单端口探测、常用端口批量扫描矩阵（`22/80/443/3306/6379/8080/8765`）与 `http` 存活检查；
    - 六合一触控计算器：`chmod` 九宫格、Cron 可视化生成器、IPv4/CIDR 滑块子网计算、四进制（DEC/HEX/BIN/OCT）原反补码与存储换算、Base64/URL/MD5/SHA-256/UUID/时间戳互转、HTTP 状态码与常见端口速查字典；
-   - 支持在「模型与网关配置」中一键测试 `ssh-bridge` `/health` 连通性与 Token 鉴权，并支持 `RdbStore` 脱敏 JSON 备份导出与按名称去重导入恢复。
+   - 支持在「WebSocket-SSH 网关」页一键测试 `ssh-bridge` `/health` 连通性与 Token 鉴权，并支持 `RdbStore` 脱敏 JSON 备份导出与按名称去重导入恢复。
 
-## 12 页面架构（5 主 Tab + 7 路由页）
+## 页面架构（5 主 Tab + 9 路由页）
 
 | 编号 | 页面名称 | 位置 | 负责人模块 |
 | :---: | :--- | :--- | :--- |
 | `P-01` | 主机资产列表页 | Tab 1（主机） | 主机与终端模块 |
 | `P-02` | 远程终端 × AI 副驾驶页 | `pages/host/TerminalPage` | 主机与终端模块 |
 | `P-03` | SFTP 远程文件管理页 | `pages/host/SftpPage` | 主机与终端模块 |
-| `P-04` | AI 运维 Agent 对话页 | Tab 3（Agent） | Agent 模块 |
-| `P-05` | 模型 API 与网关配置页 | `pages/agent/ModelConfigPage` | Agent 模块 |
-| `P-06` | 个人中心与 GitHub 名片页 | Tab 5（我的） | 个人中心模块 |
-| `P-07` | 快捷指令与排错知识库页 | Tab 2（指令） | 指令与搜索模块 |
-| `P-08` | 指令/排错详情与新建页 | `pages/snippet/SnippetDetailPage` | 指令与搜索模块 |
-| `P-09` | 全局搜索与筛选页 | `pages/snippet/GlobalSearchPage` | 指令与搜索模块 |
-| `P-10` | 运维工具箱首页 | Tab 4（工具） | 探针与工具模块 |
-| `P-11` | TCP 端口 & HTTP 存活探针页 | `pages/tools/NetProbePage` | 探针与工具模块 |
-| `P-12` | 运维触控计算器合集页 | `pages/tools/OpsCalcPage` | 探针与工具模块 |
+| `P-04` | WebSocket-SSH 网关配置页 | `pages/host/SshGatewayPage` | 主机与终端模块 |
+| `P-05` | AI 运维 Agent 对话页 | Tab 3（Agent） | Agent 模块 |
+| `P-06` | 大模型 API 配置页 | `pages/agent/ModelConfigPage` | Agent 模块 |
+| `P-07` | 个人中心页 | Tab 5（我的） | 个人中心模块 |
+| `P-08` | 关于 OpsPocket 页 | `pages/profile/AboutPage` | 个人中心模块 |
+| `P-09` | 快捷指令与排错知识库页 | Tab 2（指令） | 指令与搜索模块 |
+| `P-10` | 指令/排错详情与新建页 | `pages/snippet/SnippetDetailPage` | 指令与搜索模块 |
+| `P-11` | 全局搜索与筛选页 | `pages/snippet/GlobalSearchPage` | 指令与搜索模块 |
+| `P-12` | 运维工具箱首页 | Tab 4（工具） | 探针与工具模块 |
+| `P-13` | TCP 端口 & HTTP 存活探针页 | `pages/tools/NetProbePage` | 探针与工具模块 |
+| `P-14` | 运维触控计算器合集页 | `pages/tools/OpsCalcPage` | 探针与工具模块 |
 
 ## 仓库目录
 
@@ -66,7 +68,7 @@ pip install -r requirements.txt
 set BRIDGE_TOKEN=opspocket-dev-token
 python bridge_server.py
 ```
-在 App 的「Agent -> 模型与网关配置」或「个人中心」填写网关地址（模拟器访问宿主机常用 `ws://10.0.2.2:8765`）与 `Bridge Token` 即可连接真实主机。
+在 App 的「主机 -> 网关」或「我的 -> WebSocket-SSH 网关」填写网关地址（模拟器访问宿主机常用 `ws://10.0.2.2:8765`）与 `Bridge Token` 即可连接真实主机。
 
 ## 后续规划
 
