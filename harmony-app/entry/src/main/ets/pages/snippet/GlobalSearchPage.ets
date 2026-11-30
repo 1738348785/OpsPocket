@@ -1,5 +1,6 @@
 import { router } from '@kit.ArkUI';
-import { AppColors, Routes, SnippetRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { isWideScreen } from '../../common/BreakpointSystem';
+import { AppColors, CARD_SHADOW, Routes, SnippetRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { copyToClipboard } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
 import { CommandBugDao } from '../../database/CommandBugDao';
@@ -21,6 +22,7 @@ interface SearchHitItem {
 @Entry
 @Component
 struct GlobalSearchPage {
+  @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
   @State keyword: string = '';
   @State scope: string = '全部';
   @State results: SearchHitItem[] = [];
@@ -184,6 +186,7 @@ struct GlobalSearchPage {
               .padding(12)
               .backgroundColor(AppColors.BG_CARD)
               .borderRadius(10)
+              .shadow(CARD_SHADOW)
               .alignItems(HorizontalAlign.Start)
               .onClick(() => {
                 if (hit.scope === 'host') {
@@ -200,6 +203,7 @@ struct GlobalSearchPage {
           }, (hit: SearchHitItem, idx: number) => `${hit.scope}_${hit.id}_${idx}`)
         }
         .layoutWeight(1)
+        .lanes(isWideScreen(this.currentBreakpoint) ? 2 : 1, 12)
         .padding({ left: 14, right: 14, top: 4, bottom: 14 })
       }
     }

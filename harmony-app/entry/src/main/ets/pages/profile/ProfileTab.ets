@@ -1,5 +1,6 @@
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, CARD_SHADOW, Routes } from '../../common/Constants';
 import { copyToClipboard, openExternalUrl, showToast } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
@@ -13,6 +14,7 @@ import { ProfileEditDialog } from '../../components/EditConfirmDialog';
 
 @Component
 export struct ProfileTab {
+  @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
   @State profile: ProfileInfo = {
@@ -161,143 +163,166 @@ export struct ProfileTab {
         }
         .width('100%')
 
-        // Preferences Controls
-        Column({ space: 12 }) {
-          Text('运行模式与调试偏好（Preferences 持久化）')
-            .fontSize(15)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AppColors.TEXT_PRIMARY)
-
-          Row() {
-            Column({ space: 2 }) {
-              Text('真实联机模式（SSH 网关 + 云端 API）')
-                .fontSize(14)
-                .fontColor(AppColors.TEXT_PRIMARY)
-              Text('关闭时优先走本地仿真沙箱与离线演示引擎')
-                .fontSize(11)
-                .fontColor(AppColors.TEXT_MUTED)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.runMode === 'live' })
-              .onChange(async (isOn: boolean) => {
-                this.runMode = isOn ? 'live' : 'sandbox';
-                await PrefsHelper.getInstance().setRunMode(this.runMode);
-                showToast(isOn ? '已切换为真实联机模式' : '已切换为本地沙箱模式');
-              })
+        if (isWideScreen(this.currentBreakpoint)) {
+          Row({ space: 14 }) {
+            this.PreferencesCard()
+            this.DatabaseCard()
           }
-
-          Row() {
-            Column({ space: 2 }) {
-              Text('模拟加载异常（验收测试专用开关）')
-                .fontSize(14)
-                .fontColor(AppColors.TEXT_PRIMARY)
-              Text('开启后列表页与 Agent 将模拟网络超时并展示重试按钮')
-                .fontSize(11)
-                .fontColor(AppColors.TEXT_MUTED)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.simulateError })
-              .onChange(async (isOn: boolean) => {
-                this.simulateError = isOn;
-                await PrefsHelper.getInstance().setSimulateLoadError(isOn);
-                showToast(isOn ? '已开启模拟失败开关' : '已恢复正常加载');
-              })
-          }
-
-          Column({ space: 4 }) {
-            Row() {
-              Text(`终端字体大小：${this.fontSize} fp`)
-                .fontSize(14)
-                .fontColor(AppColors.TEXT_PRIMARY)
-              Blank()
-              Text('11 ~ 18 fp').fontSize(11).fontColor(AppColors.TEXT_MUTED)
-            }
-            .width('100%')
-
-            Slider({
-              value: this.fontSize,
-              min: 11,
-              max: 18,
-              step: 1
-            })
-              .onChange(async (val: number) => {
-                const rounded: number = Math.round(val);
-                this.fontSize = rounded;
-                await PrefsHelper.getInstance().setTerminalFontSize(rounded);
-              })
-          }
-
-          Button('配置大模型 API Key 与 SSH 网关')
-            .width('100%')
-            .height(38)
-            .backgroundColor(AppColors.PRIMARY_LIGHT)
-            .fontColor(AppColors.PRIMARY)
-            .onClick(() => {
-              router.pushUrl({ url: Routes.MODEL_CONFIG });
-            })
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+        } else {
+          this.PreferencesCard()
+          this.DatabaseCard()
         }
-        .width('100%')
-        .padding(14)
-        .backgroundColor(AppColors.BG_CARD)
-        .borderRadius(14)
-        .alignItems(HorizontalAlign.Start)
-
-        // Data Backup & Seed Reset
-        Column({ space: 10 }) {
-          Text('本地数据库管理（RdbStore）')
-            .fontSize(15)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AppColors.TEXT_PRIMARY)
-
-          Row({ space: 10 }) {
-            Button('生成数据统计快照')
-              .layoutWeight(1)
-              .height(38)
-              .fontSize(12)
-              .backgroundColor(AppColors.BG_PAGE)
-              .fontColor(AppColors.TEXT_PRIMARY)
-              .onClick(async () => {
-                this.backupPreview = await RdbHelper.getInstance().exportAllToJson();
-                copyToClipboard(this.backupPreview, '统计快照 JSON 已复制');
-              })
-
-            Button('恢复默认预置数据')
-              .layoutWeight(1)
-              .height(38)
-              .fontSize(12)
-              .backgroundColor(AppColors.DANGER_BG)
-              .fontColor(AppColors.DANGER)
-              .onClick(async () => {
-                await RdbHelper.getInstance().resetToSeedData();
-                await this.loadProfileData();
-                showToast('已重置为初始预置数据');
-              })
-          }
-
-          if (this.backupPreview !== '') {
-            Text(this.backupPreview)
-              .width('100%')
-              .padding(10)
-              .fontSize(11)
-              .fontFamily('monospace')
-              .fontColor(AppColors.TEXT_TERMINAL_GREEN)
-              .backgroundColor(AppColors.BG_TERMINAL)
-              .borderRadius(8)
-          }
-        }
-        .width('100%')
-        .padding(14)
-        .backgroundColor(AppColors.BG_CARD)
-        .borderRadius(14)
-        .alignItems(HorizontalAlign.Start)
       }
+      .width('100%')
+      .constraintSize({ maxWidth: 960 })
       .padding(14)
     }
     .width('100%')
     .height('100%')
+    .align(Alignment.Top)
     .backgroundColor(AppColors.BG_PAGE)
+  }
+
+  @Builder
+  PreferencesCard() {
+    Column({ space: 12 }) {
+      Text('运行模式与调试偏好（Preferences 持久化）')
+        .fontSize(15)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.TEXT_PRIMARY)
+
+      Row() {
+        Column({ space: 2 }) {
+          Text('真实联机模式（SSH 网关 + 云端 API）')
+            .fontSize(14)
+            .fontColor(AppColors.TEXT_PRIMARY)
+          Text('关闭时优先走本地仿真沙箱与离线演示引擎')
+            .fontSize(11)
+            .fontColor(AppColors.TEXT_MUTED)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.runMode === 'live' })
+          .onChange(async (isOn: boolean) => {
+            this.runMode = isOn ? 'live' : 'sandbox';
+            await PrefsHelper.getInstance().setRunMode(this.runMode);
+            showToast(isOn ? '已切换为真实联机模式' : '已切换为本地沙箱模式');
+          })
+      }
+
+      Row() {
+        Column({ space: 2 }) {
+          Text('模拟加载异常（验收测试专用开关）')
+            .fontSize(14)
+            .fontColor(AppColors.TEXT_PRIMARY)
+          Text('开启后列表页与 Agent 将模拟网络超时并展示重试按钮')
+            .fontSize(11)
+            .fontColor(AppColors.TEXT_MUTED)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.simulateError })
+          .onChange(async (isOn: boolean) => {
+            this.simulateError = isOn;
+            await PrefsHelper.getInstance().setSimulateLoadError(isOn);
+            showToast(isOn ? '已开启模拟失败开关' : '已恢复正常加载');
+          })
+      }
+
+      Column({ space: 4 }) {
+        Row() {
+          Text(`终端字体大小：${this.fontSize} fp`)
+            .fontSize(14)
+            .fontColor(AppColors.TEXT_PRIMARY)
+          Blank()
+          Text('11 ~ 18 fp').fontSize(11).fontColor(AppColors.TEXT_MUTED)
+        }
+        .width('100%')
+
+        Slider({
+          value: this.fontSize,
+          min: 11,
+          max: 18,
+          step: 1
+        })
+          .onChange(async (val: number) => {
+            const rounded: number = Math.round(val);
+            this.fontSize = rounded;
+            await PrefsHelper.getInstance().setTerminalFontSize(rounded);
+          })
+      }
+
+      Button('配置大模型 API Key 与 SSH 网关')
+        .width('100%')
+        .height(38)
+        .backgroundColor(AppColors.PRIMARY_LIGHT)
+        .fontColor(AppColors.PRIMARY)
+        .onClick(() => {
+          router.pushUrl({ url: Routes.MODEL_CONFIG });
+        })
+    }
+    .layoutWeight(isWideScreen(this.currentBreakpoint) ? 1 : 0)
+    .width(isWideScreen(this.currentBreakpoint) ? undefined : '100%')
+    .padding(14)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(14)
+    .shadow(CARD_SHADOW)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  DatabaseCard() {
+    Column({ space: 10 }) {
+      Text('本地数据库管理（RdbStore）')
+        .fontSize(15)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(AppColors.TEXT_PRIMARY)
+
+      Row({ space: 10 }) {
+        Button('生成数据统计快照')
+          .layoutWeight(1)
+          .height(38)
+          .fontSize(12)
+          .backgroundColor(AppColors.BG_PAGE)
+          .fontColor(AppColors.TEXT_PRIMARY)
+          .onClick(async () => {
+            this.backupPreview = await RdbHelper.getInstance().exportAllToJson();
+            copyToClipboard(this.backupPreview, '统计快照 JSON 已复制');
+          })
+
+        Button('恢复默认预置数据')
+          .layoutWeight(1)
+          .height(38)
+          .fontSize(12)
+          .backgroundColor(AppColors.DANGER_BG)
+          .fontColor(AppColors.DANGER)
+          .onClick(async () => {
+            await RdbHelper.getInstance().resetToSeedData();
+            await this.loadProfileData();
+            showToast('已重置为初始预置数据');
+          })
+      }
+
+      if (this.backupPreview !== '') {
+        Text(this.backupPreview)
+          .width('100%')
+          .padding(10)
+          .fontSize(11)
+          .fontFamily('monospace')
+          .fontColor(AppColors.TEXT_TERMINAL_GREEN)
+          .backgroundColor(AppColors.BG_TERMINAL)
+          .borderRadius(8)
+      }
+    }
+    .layoutWeight(isWideScreen(this.currentBreakpoint) ? 1 : 0)
+    .width(isWideScreen(this.currentBreakpoint) ? undefined : '100%')
+    .padding(14)
+    .backgroundColor(AppColors.BG_CARD)
+    .borderRadius(14)
+    .shadow(CARD_SHADOW)
+    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder

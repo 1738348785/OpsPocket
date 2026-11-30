@@ -1,4 +1,5 @@
 import { router } from '@kit.ArkUI';
+import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, QUICK_COMMANDS, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { TerminalLine, parseAnsiTextToLines } from '../../common/AnsiParser';
 import { copyToClipboard, isDangerousCommand, showToast } from '../../common/Utils';
@@ -15,6 +16,7 @@ import { DangerCommandDialog } from '../../components/EditConfirmDialog';
 @Entry
 @Component
 struct TerminalPage {
+  @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
   @State host: HostItem = createDefaultHost();
   @State lines: TerminalLine[] = [];
   @State cmdInput: string = '';
@@ -298,7 +300,46 @@ struct TerminalPage {
       .padding({ left: 10, right: 10, top: 10, bottom: 10 })
       .backgroundColor(AppColors.BG_TERMINAL_BAR)
 
-      // Terminal Output Area
+      if (isWideScreen(this.currentBreakpoint)) {
+        // Tablet Split View: Terminal Left + AI Copilot Sidebar Right
+        Row() {
+          Column() {
+            this.TerminalCorePane()
+          }
+          .layoutWeight(3)
+          .height('100%')
+
+          if (this.showCopilot) {
+            Column() {
+              this.CopilotPane(true)
+            }
+            .layoutWeight(2)
+            .height('100%')
+            .border({ width: { left: 1 }, color: AppColors.BORDER })
+            .backgroundColor(AppColors.BG_CARD)
+          }
+        }
+        .layoutWeight(1)
+        .width('100%')
+      } else {
+        // Phone Vertical View
+        Column() {
+          this.TerminalCorePane()
+          if (this.showCopilot) {
+            this.CopilotPane(false)
+          }
+        }
+        .layoutWeight(1)
+        .width('100%')
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  TerminalCorePane() {
+    Column() {
       Scroll(this.scroller) {
         Column({ space: 3 }) {
           ForEach(this.lines, (line: TerminalLine) => {
@@ -318,7 +359,6 @@ struct TerminalPage {
       .backgroundColor(AppColors.BG_TERMINAL)
       .align(Alignment.TopStart)
 
-      // Quick Commands Bar
       Scroll() {
         Row({ space: 6 }) {
           ForEach(QUICK_COMMANDS, (qCmd: string) => {
@@ -341,7 +381,6 @@ struct TerminalPage {
       .width('100%')
       .backgroundColor('#162033')
 
-      // Phone Key Helper Bar (Ctrl+C, Tab, History Up/Down, Copy, Clear)
       Row({ space: 6 }) {
         this.KeyChip('^C', () => {
           this.transport.sendRaw('\x03');
@@ -374,107 +413,6 @@ struct TerminalPage {
       .padding({ left: 10, right: 10, top: 4, bottom: 6 })
       .backgroundColor('#162033')
 
-      // Collapsible AI Copilot Drawer
-      if (this.showCopilot) {
-        Column({ space: 8 }) {
-          Row() {
-            Text('AI 终端副驾驶')
-              .fontSize(13)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(AppColors.TEXT_PRIMARY)
-              .layoutWeight(1)
-            Text('收起')
-              .fontSize(12)
-              .fontColor(AppColors.PRIMARY)
-              .onClick(() => {
-                this.showCopilot = false;
-              })
-          }
-
-          Row({ space: 6 }) {
-            TextInput({ placeholder: '用中文描述你想执行的操作（如：查8080端口）', text: this.aiPrompt })
-              .layoutWeight(1)
-              .height(36)
-              .fontSize(12)
-              .onChange((val: string) => {
-                this.aiPrompt = val;
-              })
-            Button(this.aiThinking ? '分析中' : '生成')
-              .height(36)
-              .fontSize(12)
-              .enabled(!this.aiThinking && this.aiPrompt.trim() !== '')
-              .backgroundColor(AppColors.PRIMARY)
-              .fontColor(Color.White)
-              .onClick(() => {
-                this.runAiCopilot(this.aiPrompt.trim());
-              })
-          }
-
-          if (this.aiThinking) {
-            Row({ space: 8 }) {
-              LoadingProgress().width(20).height(20).color(AppColors.PRIMARY)
-              Text('AI 正在分析终端上下文...').fontSize(12).fontColor(AppColors.TEXT_SECONDARY)
-            }
-          } else if (this.aiAnswer !== '') {
-            Scroll() {
-              Text(this.aiAnswer)
-                .fontSize(12)
-                .fontColor(AppColors.TEXT_PRIMARY)
-                .width('100%')
-            }
-            .constraintSize({ maxHeight: 115 })
-
-            if (this.aiCommand !== '') {
-              Row({ space: 6 }) {
-                Text(this.aiCommand)
-                  .layoutWeight(1)
-                  .fontSize(12)
-                  .fontFamily('monospace')
-                  .fontColor(AppColors.TEXT_TERMINAL_CYAN)
-                  .padding(8)
-                  .backgroundColor(AppColors.BG_TERMINAL)
-                  .borderRadius(6)
-                  .maxLines(2)
-
-                Button('执行')
-                  .height(32)
-                  .fontSize(12)
-                  .backgroundColor(AppColors.SUCCESS)
-                  .fontColor(Color.White)
-                  .onClick(() => {
-                    this.executeCommand(this.aiCommand);
-                  })
-
-                Button('归档')
-                  .height(32)
-                  .fontSize(12)
-                  .backgroundColor(AppColors.PRIMARY_LIGHT)
-                  .fontColor(AppColors.PRIMARY)
-                  .onClick(async () => {
-                    await CommandBugDao.insert({
-                      id: 0,
-                      kind: 'bug',
-                      title: `终端排错记录 (${this.host.name})`,
-                      category: 'Linux',
-                      commandText: this.aiCommand,
-                      note: this.aiAnswer,
-                      status: 'resolved',
-                      isFavorite: true,
-                      updatedAt: Date.now()
-                    });
-                    showToast('已归档到「指令 -> 排错日志」');
-                  })
-              }
-            }
-          }
-        }
-        .width('100%')
-        .padding(12)
-        .backgroundColor(AppColors.BG_CARD)
-        .border({ width: { top: 1 }, color: AppColors.BORDER })
-      }
-
-      // Bottom Command Input Bar
       Row({ space: 8 }) {
         Button(this.showCopilot ? 'AI▲' : 'AI▼')
           .height(38)
@@ -515,7 +453,125 @@ struct TerminalPage {
       .backgroundColor('#0B1220')
     }
     .width('100%')
-    .height('100%')
+    .layoutWeight(1)
+  }
+
+  @Builder
+  CopilotPane(isSidebar: boolean) {
+    Column({ space: 8 }) {
+      Row() {
+        Text('AI 终端副驾驶')
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppColors.TEXT_PRIMARY)
+          .layoutWeight(1)
+        Text('收起')
+          .fontSize(12)
+          .fontColor(AppColors.PRIMARY)
+          .onClick(() => {
+            this.showCopilot = false;
+          })
+      }
+
+      Row({ space: 6 }) {
+        TextInput({ placeholder: '用中文描述你想执行的操作（如：查8080端口）', text: this.aiPrompt })
+          .layoutWeight(1)
+          .height(36)
+          .fontSize(12)
+          .onChange((val: string) => {
+            this.aiPrompt = val;
+          })
+        Button(this.aiThinking ? '分析中' : '生成')
+          .height(36)
+          .fontSize(12)
+          .enabled(!this.aiThinking && this.aiPrompt.trim() !== '')
+          .backgroundColor(AppColors.PRIMARY)
+          .fontColor(Color.White)
+          .onClick(() => {
+            this.runAiCopilot(this.aiPrompt.trim());
+          })
+      }
+
+      if (this.aiThinking) {
+        Row({ space: 8 }) {
+          LoadingProgress().width(20).height(20).color(AppColors.PRIMARY)
+          Text('AI 正在分析终端上下文...').fontSize(12).fontColor(AppColors.TEXT_SECONDARY)
+        }
+      } else if (this.aiAnswer !== '') {
+        if (isSidebar) {
+          Scroll() {
+            Text(this.aiAnswer)
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(AppColors.TEXT_PRIMARY)
+              .width('100%')
+          }
+          .layoutWeight(1)
+        } else {
+          Scroll() {
+            Text(this.aiAnswer)
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(AppColors.TEXT_PRIMARY)
+              .width('100%')
+          }
+          .constraintSize({ maxHeight: 115 })
+        }
+
+        if (this.aiCommand !== '') {
+          Row({ space: 6 }) {
+            Text(this.aiCommand)
+              .layoutWeight(1)
+              .fontSize(12)
+              .fontFamily('monospace')
+              .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+              .padding(8)
+              .backgroundColor(AppColors.BG_TERMINAL)
+              .borderRadius(6)
+              .maxLines(2)
+
+            Button('执行')
+              .height(32)
+              .fontSize(12)
+              .backgroundColor(AppColors.SUCCESS)
+              .fontColor(Color.White)
+              .onClick(() => {
+                this.executeCommand(this.aiCommand);
+              })
+
+            Button('归档')
+              .height(32)
+              .fontSize(12)
+              .backgroundColor(AppColors.PRIMARY_LIGHT)
+              .fontColor(AppColors.PRIMARY)
+              .onClick(async () => {
+                await CommandBugDao.insert({
+                  id: 0,
+                  kind: 'bug',
+                  title: `终端排错记录 (${this.host.name})`,
+                  category: 'Linux',
+                  commandText: this.aiCommand,
+                  note: this.aiAnswer,
+                  status: 'resolved',
+                  isFavorite: true,
+                  updatedAt: Date.now()
+                });
+                showToast('已归档到「指令 -> 排错日志」');
+              })
+          }
+        }
+      } else if (isSidebar) {
+        Text('点击上方「AI诊断」分析最近终端输出，或在输入框描述想要执行的运维目标。')
+          .fontSize(12)
+          .fontColor(AppColors.TEXT_MUTED)
+          .padding({ top: 12 })
+      }
+    }
+    .width('100%')
+    .height(isSidebar ? '100%' : undefined)
+    .padding(12)
+    .backgroundColor(AppColors.BG_CARD)
+    .border(isSidebar ? { width: 0 } : { width: { top: 1 }, color: AppColors.BORDER })
   }
 
   @Builder

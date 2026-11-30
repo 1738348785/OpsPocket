@@ -161,6 +161,8 @@ export struct HostEditDialog {
       }
       .margin({ top: 4 })
     }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
     .padding(18)
     .backgroundColor(AppColors.BG_CARD)
     .borderRadius(16)
@@ -236,6 +238,8 @@ export struct TextFileEditDialog {
           })
       }
     }
+    .width('100%')
+    .constraintSize({ maxWidth: 640 })
     .padding(18)
     .backgroundColor(AppColors.BG_CARD)
     .borderRadius(16)
@@ -315,6 +319,8 @@ export struct QuickNoteDialog {
           })
       }
     }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
     .padding(18)
     .backgroundColor(AppColors.BG_CARD)
     .borderRadius(16)
@@ -407,6 +413,8 @@ export struct ProfileEditDialog {
           })
       }
     }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
     .padding(18)
     .backgroundColor(AppColors.BG_CARD)
     .borderRadius(16)
@@ -519,6 +527,8 @@ export struct ModelProfileDialog {
           })
       }
     }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
     .padding(18)
     .backgroundColor(AppColors.BG_CARD)
     .borderRadius(16)
@@ -570,6 +580,8 @@ export struct DangerCommandDialog {
           })
       }
     }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
     .padding(18)
     .backgroundColor(AppColors.BG_CARD)
     .borderRadius(16)
@@ -614,6 +626,8 @@ export struct MkdirDialog {
           })
       }
     }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
     .padding(18)
     .backgroundColor(AppColors.BG_CARD)
     .borderRadius(16)
@@ -658,6 +672,8 @@ export struct NewFileDialog {
           })
       }
     }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
     .padding(18)
     .backgroundColor(AppColors.BG_CARD)
     .borderRadius(16)
@@ -708,6 +724,8 @@ export struct RenamePathDialog {
           })
       }
     }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
     .padding(18)
     .backgroundColor(AppColors.BG_CARD)
     .borderRadius(16)
@@ -768,6 +786,8 @@ export struct ChmodPathDialog {
           })
       }
     }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
     .padding(18)
     .backgroundColor(AppColors.BG_CARD)
     .borderRadius(16)

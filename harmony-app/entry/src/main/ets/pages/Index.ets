@@ -1,3 +1,4 @@
+import { BreakpointSystem, isWideScreen } from '../common/BreakpointSystem';
 import { AppColors } from '../common/Constants';
 import { HostListTab } from './host/HostListTab';
 import { SnippetBugTab } from './snippet/SnippetBugTab';
@@ -8,9 +9,18 @@ import { ProfileTab } from './profile/ProfileTab';
 @Entry
 @Component
 struct Index {
+  @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
   @State currentIndex: number = 0;
   @State refreshTick: number = 0;
   private tabsController: TabsController = new TabsController();
+
+  aboutToAppear(): void {
+    BreakpointSystem.getInstance().register();
+  }
+
+  aboutToDisappear(): void {
+    BreakpointSystem.getInstance().unregister();
+  }
 
   onPageShow(): void {
     this.refreshTick += 1;
@@ -33,14 +43,21 @@ struct Index {
         .fontColor(this.currentIndex === index ? AppColors.PRIMARY : AppColors.TEXT_MUTED)
     }
     .width('100%')
-    .height('100%')
+    .height(isWideScreen(this.currentBreakpoint) ? 72 : '100%')
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .border({ width: { top: 0.5 }, color: AppColors.BORDER })
+    .border(
+      isWideScreen(this.currentBreakpoint)
+        ? { width: { right: 0.5 }, color: AppColors.BORDER }
+        : { width: { top: 0.5 }, color: AppColors.BORDER }
+    )
   }
 
   build() {
-    Tabs({ barPosition: BarPosition.End, controller: this.tabsController }) {
+    Tabs({
+      barPosition: isWideScreen(this.currentBreakpoint) ? BarPosition.Start : BarPosition.End,
+      controller: this.tabsController
+    }) {
       TabContent() {
         HostListTab({ refreshTick: this.refreshTick })
       }
@@ -66,7 +83,9 @@ struct Index {
       }
       .tabBar(this.TabBarItem(4, '@', '我的'))
     }
-    .barHeight(60)
+    .vertical(isWideScreen(this.currentBreakpoint))
+    .barWidth(isWideScreen(this.currentBreakpoint) ? 82 : '100%')
+    .barHeight(isWideScreen(this.currentBreakpoint) ? '100%' : 60)
     .barBackgroundColor(AppColors.BG_CARD)
     .backgroundColor(AppColors.BG_PAGE)
     .onChange((idx: number) => {

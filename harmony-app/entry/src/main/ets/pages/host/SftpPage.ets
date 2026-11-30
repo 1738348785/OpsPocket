@@ -1,4 +1,5 @@
 import { router } from '@kit.ArkUI';
+import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, CARD_SHADOW, Routes, TerminalRouteParams } from '../../common/Constants';
 import { delayMs, formatBytes, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
@@ -29,6 +30,7 @@ interface BreadcrumbSegment {
 @Entry
 @Component
 struct SftpPage {
+  @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
   @State host: HostItem = createDefaultHost();
   @State currentPath: string = '/var/log';
   @State files: RemoteFileItem[] = [];
@@ -478,6 +480,7 @@ struct SftpPage {
             }
             .width('100%')
             .layoutWeight(1)
+            .lanes(isWideScreen(this.currentBreakpoint) ? 2 : 1, 10)
             .padding({ left: 14, right: 14 })
           }
         }

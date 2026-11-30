@@ -166,7 +166,8 @@ struct NetProbePage {
       .padding({ left: 14, right: 14, top: 12, bottom: 10 })
       .backgroundColor(AppColors.BG_CARD)
 
-      Column({ space: 14 }) {
+      Scroll() {
+        Column({ space: 14 }) {
         Row({ space: 8 }) {
           Button('TCP 端口探测')
             .layoutWeight(1)
@@ -303,7 +304,11 @@ struct NetProbePage {
         }
       }
       .padding(14)
+      .width('100%')
+      .constraintSize({ maxWidth: 840 })
+      }
       .layoutWeight(1)
+      .align(Alignment.Top)
     }
     .width('100%')
     .height('100%')

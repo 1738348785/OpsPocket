@@ -1,4 +1,5 @@
 import { router } from '@kit.ArkUI';
+import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, CARD_SHADOW, CalcRouteParams, Routes } from '../../common/Constants';
 import { copyToClipboard, formatShortTime, showToast } from '../../common/Utils';
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
@@ -16,6 +17,7 @@ interface ToolGridEntry {
 
 @Component
 export struct ToolsHomeTab {
+  @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
   @State nowSec: number = Math.floor(Date.now() / 1000);
@@ -154,11 +156,11 @@ export struct ToolsHomeTab {
               }
             }, (entry: ToolGridEntry) => entry.key)
           }
-          .columnsTemplate('1fr 1fr')
+          .columnsTemplate(isWideScreen(this.currentBreakpoint) ? '1fr 1fr 1fr' : '1fr 1fr')
           .columnsGap(10)
           .rowsGap(10)
           .width('100%')
-          .height(276)
+          .height(isWideScreen(this.currentBreakpoint) ? 186 : 276)
 
           // HTTP Status & Common Port Quick Dictionary Banner
           Row({ space: 10 }) {
@@ -276,9 +278,12 @@ export struct ToolsHomeTab {
             }
           }
         }
+        .width('100%')
+        .constraintSize({ maxWidth: 960 })
         .padding(14)
       }
       .layoutWeight(1)
+      .align(Alignment.Top)
     }
     .width('100%')
     .height('100%')

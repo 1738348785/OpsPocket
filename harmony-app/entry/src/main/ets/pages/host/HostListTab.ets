@@ -1,4 +1,5 @@
 import { router } from '@kit.ArkUI';
+import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, CARD_SHADOW, HOST_GROUPS, PAGE_SIZE, ProbeRouteParams, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { delayMs, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
@@ -9,6 +10,7 @@ import { HostEditDialog } from '../../components/EditConfirmDialog';
 
 @Component
 export struct HostListTab {
+  @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
   @State hosts: HostItem[] = [];
@@ -325,6 +327,7 @@ export struct HostListTab {
             }
             .width('100%')
             .layoutWeight(1)
+            .lanes(isWideScreen(this.currentBreakpoint) ? 2 : 1, 12)
             .padding({ left: 14, right: 14, top: 4 })
             .onReachEnd(() => {
               this.loadMore();

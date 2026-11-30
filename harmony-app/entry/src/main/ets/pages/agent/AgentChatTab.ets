@@ -1,4 +1,5 @@
 import { router } from '@kit.ArkUI';
+import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, CARD_SHADOW, Routes, TerminalRouteParams } from '../../common/Constants';
 import { copyToClipboard, formatShortTime, isDangerousCommand, showToast } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
@@ -14,6 +15,7 @@ interface ContentBlock {
 
 @Component
 export struct AgentChatTab {
+  @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
   @State currentSessionId: string = 'default';
@@ -269,40 +271,108 @@ export struct AgentChatTab {
       .padding({ left: 16, right: 16, top: 14, bottom: 10 })
       .backgroundColor(AppColors.BG_CARD)
 
-      // Multi-Session Switcher Bar
-      Scroll() {
-        Row({ space: 8 }) {
-          Text('+ 新会话')
-            .fontSize(12)
-            .fontWeight(FontWeight.Bold)
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .borderRadius(14)
-            .backgroundColor(AppColors.PRIMARY_LIGHT)
-            .fontColor(AppColors.PRIMARY)
-            .onClick(() => {
-              this.createNewSession();
-            })
-
-          ForEach(this.sessions, (sess: ChatSessionSummary) => {
-            Text(`${sess.title} (${sess.messageCount})`)
+      if (isWideScreen(this.currentBreakpoint)) {
+        // Tablet Master-Detail Layout
+        Row() {
+          Column({ space: 8 }) {
+            Button('+ 开启新会话')
+              .width('100%')
+              .height(36)
               .fontSize(12)
+              .backgroundColor(AppColors.PRIMARY)
+              .fontColor(Color.White)
+              .onClick(() => {
+                this.createNewSession();
+              })
+
+            List({ space: 6 }) {
+              ForEach(this.sessions, (sess: ChatSessionSummary) => {
+                ListItem() {
+                  Column({ space: 2 }) {
+                    Text(sess.title)
+                      .fontSize(13)
+                      .fontWeight(this.currentSessionId === sess.sessionId ? FontWeight.Bold : FontWeight.Medium)
+                      .fontColor(this.currentSessionId === sess.sessionId ? AppColors.PRIMARY : AppColors.TEXT_PRIMARY)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(`${sess.messageCount} 条消息`)
+                      .fontSize(11)
+                      .fontColor(AppColors.TEXT_MUTED)
+                  }
+                  .width('100%')
+                  .padding(10)
+                  .borderRadius(10)
+                  .backgroundColor(this.currentSessionId === sess.sessionId ? AppColors.PRIMARY_LIGHT : AppColors.BG_PAGE)
+                  .alignItems(HorizontalAlign.Start)
+                  .onClick(() => {
+                    this.currentSessionId = sess.sessionId;
+                    this.loadState();
+                  })
+                }
+              }, (sess: ChatSessionSummary) => `${sess.sessionId}_${sess.messageCount}`)
+            }
+            .width('100%')
+            .layoutWeight(1)
+          }
+          .width(210)
+          .height('100%')
+          .padding(12)
+          .backgroundColor(AppColors.BG_CARD)
+          .border({ width: { right: 0.5 }, color: AppColors.BORDER })
+
+          Column() {
+            this.ChatWorkspacePane()
+          }
+          .layoutWeight(1)
+          .height('100%')
+        }
+        .layoutWeight(1)
+        .width('100%')
+      } else {
+        // Phone Top Session Pills + Chat Workspace
+        Scroll() {
+          Row({ space: 8 }) {
+            Text('+ 新会话')
+              .fontSize(12)
+              .fontWeight(FontWeight.Bold)
               .padding({ left: 10, right: 10, top: 5, bottom: 5 })
               .borderRadius(14)
-              .backgroundColor(this.currentSessionId === sess.sessionId ? AppColors.PRIMARY : AppColors.BG_CARD)
-              .fontColor(this.currentSessionId === sess.sessionId ? Color.White : AppColors.TEXT_SECONDARY)
+              .backgroundColor(AppColors.PRIMARY_LIGHT)
+              .fontColor(AppColors.PRIMARY)
               .onClick(() => {
-                this.currentSessionId = sess.sessionId;
-                this.loadState();
+                this.createNewSession();
               })
-          }, (sess: ChatSessionSummary) => `${sess.sessionId}_${sess.messageCount}`)
-        }
-        .padding({ left: 14, right: 14, top: 8, bottom: 4 })
-      }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .width('100%')
 
-      // Quick Prompts
+            ForEach(this.sessions, (sess: ChatSessionSummary) => {
+              Text(`${sess.title} (${sess.messageCount})`)
+                .fontSize(12)
+                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .borderRadius(14)
+                .backgroundColor(this.currentSessionId === sess.sessionId ? AppColors.PRIMARY : AppColors.BG_CARD)
+                .fontColor(this.currentSessionId === sess.sessionId ? Color.White : AppColors.TEXT_SECONDARY)
+                .onClick(() => {
+                  this.currentSessionId = sess.sessionId;
+                  this.loadState();
+                })
+            }, (sess: ChatSessionSummary) => `${sess.sessionId}_${sess.messageCount}`)
+          }
+          .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+
+        this.ChatWorkspacePane()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(AppColors.BG_PAGE)
+  }
+
+  @Builder
+  ChatWorkspacePane() {
+    Column() {
       Scroll() {
         Row({ space: 8 }) {
           ForEach(this.quickPrompts, (qp: string) => {
@@ -317,13 +387,12 @@ export struct AgentChatTab {
               })
           }, (qp: string) => qp)
         }
-        .padding({ left: 14, right: 14, top: 4, bottom: 6 })
+        .padding({ left: 14, right: 14, top: 6, bottom: 6 })
       }
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
       .width('100%')
 
-      // Message Stream
       List({ space: 10, scroller: this.scroller }) {
         ForEach(this.messages, (msg: ChatMessageItem) => {
           ListItem() {
@@ -340,7 +409,6 @@ export struct AgentChatTab {
               }
               .width('100%')
 
-              // Collapsible Tool Calling Cards
               ForEach(this.parseToolCalls(msg.toolCallsJson), (tc: ToolCallRecord, idx: number) => {
                 Column({ space: 4 }) {
                   Row({ space: 6 }) {
@@ -379,7 +447,6 @@ export struct AgentChatTab {
                 })
               }, (tc: ToolCallRecord, idx: number) => `${msg.id}_tc_${idx}`)
 
-              // Prose & Markdown Code Blocks
               ForEach(this.splitContentBlocks(msg.content), (blk: ContentBlock, bIdx: number) => {
                 if (blk.isCode) {
                   Column({ space: 4 }) {
@@ -455,7 +522,6 @@ export struct AgentChatTab {
       .layoutWeight(1)
       .padding({ left: 14, right: 14, top: 4, bottom: 8 })
 
-      // Error & Retry Banner
       if (this.lastError !== '') {
         Row({ space: 8 }) {
           Text(this.lastError)
@@ -476,7 +542,6 @@ export struct AgentChatTab {
         .backgroundColor(AppColors.DANGER_BG)
       }
 
-      // Bottom Input Bar
       Row({ space: 8 }) {
         TextInput({ placeholder: '问 Agent：查主机、分析报错、生成命令...', text: this.inputText })
           .layoutWeight(1)
@@ -508,7 +573,6 @@ export struct AgentChatTab {
       .backgroundColor(AppColors.BG_CARD)
     }
     .width('100%')
-    .height('100%')
-    .backgroundColor(AppColors.BG_PAGE)
+    .layoutWeight(1)
   }
 }

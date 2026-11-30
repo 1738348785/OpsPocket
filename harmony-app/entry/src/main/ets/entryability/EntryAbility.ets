@@ -3,6 +3,7 @@ import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PrefsHelper } from '../database/PrefsHelper';
 import { RdbHelper } from '../database/RdbHelper';
+import { BREAKPOINT_KEY } from '../common/BreakpointSystem';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'OpsPocket';
@@ -18,6 +19,7 @@ export default class EntryAbility extends UIAbility {
 
   async onWindowStageCreate(windowStage: window.WindowStage): Promise<void> {
     hilog.info(DOMAIN, TAG, 'EntryAbility onWindowStageCreate');
+    AppStorage.setOrCreate<string>(BREAKPOINT_KEY, 'sm');
     try {
       await PrefsHelper.getInstance().init(this.context);
       await RdbHelper.getInstance().init(this.context);

@@ -1,5 +1,6 @@
 import { router } from '@kit.ArkUI';
-import { AppColors, PAGE_SIZE, Routes, SNIPPET_CATEGORIES, SnippetRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { isWideScreen } from '../../common/BreakpointSystem';
+import { AppColors, CARD_SHADOW, PAGE_SIZE, Routes, SNIPPET_CATEGORIES, SnippetRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { copyToClipboard, delayMs, showToast } from '../../common/Utils';
 import { CommandBugDao } from '../../database/CommandBugDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
@@ -8,6 +9,7 @@ import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../componen
 
 @Component
 export struct SnippetBugTab {
+  @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
   @State currentKind: EntryKind = 'macro';
@@ -311,6 +313,7 @@ export struct SnippetBugTab {
                   .padding(14)
                   .backgroundColor(AppColors.BG_CARD)
                   .borderRadius(12)
+                  .shadow(CARD_SHADOW)
                   .alignItems(HorizontalAlign.Start)
                   .onClick(() => {
                     const routeParams: SnippetRouteParams = { id: item.id, kind: item.kind };
@@ -334,6 +337,7 @@ export struct SnippetBugTab {
             }
             .width('100%')
             .layoutWeight(1)
+            .lanes(isWideScreen(this.currentBreakpoint) ? 2 : 1, 12)
             .padding({ left: 14, right: 14 })
             .onReachEnd(() => {
               this.loadMore();
