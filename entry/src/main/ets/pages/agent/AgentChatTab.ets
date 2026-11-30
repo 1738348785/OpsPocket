@@ -173,6 +173,38 @@ export struct AgentChatTab {
     this.renameDialog.open();
   }
 
+  private activeSessionSummary(): ChatSessionSummary {
+    for (let i = 0; i < this.sessions.length; i++) {
+      if (this.sessions[i].sessionId === this.currentSessionId) {
+        return this.sessions[i];
+      }
+    }
+    const fallback: ChatSessionSummary = {
+      sessionId: this.currentSessionId,
+      title: this.currentSessionId === 'default' ? '默认运维会话' : this.currentSessionId,
+      messageCount: this.messages.length,
+      lastTime: 0
+    };
+    return fallback;
+  }
+
+  private sessionMenuItems(sess: ChatSessionSummary): MenuElement[] {
+    return [
+      {
+        value: '重命名会话',
+        action: () => {
+          this.openRenameSessionDialog(sess);
+        }
+      },
+      {
+        value: '删除会话',
+        action: () => {
+          this.deleteSession(sess);
+        }
+      }
+    ];
+  }
+
   private parseToolCalls(raw: string): ToolCallRecord[] {
     if (raw === '' || raw === '[]') {
       return [];
@@ -383,21 +415,13 @@ export struct AgentChatTab {
                       this.loadState();
                     })
 
-                    Text('改名')
-                      .fontSize(11)
-                      .fontColor(this.palette().textSecondary)
-                      .padding({ left: 4, right: 4 })
-                      .onClick(() => {
-                        this.openRenameSessionDialog(sess);
-                      })
-
-                    Text('×')
+                    Text('···')
                       .fontSize(14)
-                      .fontColor(AppColors.DANGER)
-                      .padding({ left: 4, right: 4 })
-                      .onClick(() => {
-                        this.deleteSession(sess);
-                      })
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.palette().textSecondary)
+                      .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                      .borderRadius(8)
+                      .bindMenu(this.sessionMenuItems(sess))
                   }
                   .width('100%')
                   .padding(10)
@@ -424,56 +448,51 @@ export struct AgentChatTab {
         .layoutWeight(1)
         .width('100%')
       } else {
-        // Phone Top Session Pills + Chat Workspace
-        Scroll() {
-          Row({ space: 8 }) {
-            Text('+ 新会话')
-              .fontSize(12)
-              .fontWeight(FontWeight.Bold)
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .borderRadius(14)
-              .backgroundColor(this.palette().primaryLight)
-              .fontColor(this.palette().primary)
-              .onClick(() => {
-                this.createNewSession();
-              })
+        // Phone Top Session Pills + Action Menu + Chat Workspace
+        Row({ space: 8 }) {
+          Scroll() {
+            Row({ space: 8 }) {
+              Text('+ 新会话')
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .borderRadius(14)
+                .backgroundColor(this.palette().primaryLight)
+                .fontColor(this.palette().primary)
+                .onClick(() => {
+                  this.createNewSession();
+                })
 
-            ForEach(this.sessions, (sess: ChatSessionSummary) => {
-              Row({ space: 4 }) {
+              ForEach(this.sessions, (sess: ChatSessionSummary) => {
                 Text(`${sess.title} (${sess.messageCount})`)
                   .fontSize(12)
+                  .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+                  .borderRadius(14)
+                  .backgroundColor(this.currentSessionId === sess.sessionId ? this.palette().primary : this.palette().bgCard)
                   .fontColor(this.currentSessionId === sess.sessionId ? Color.White : this.palette().textSecondary)
                   .onClick(() => {
                     this.currentSessionId = sess.sessionId;
                     this.loadState();
                   })
-                if (this.currentSessionId === sess.sessionId) {
-                  Text('改名')
-                    .fontSize(10)
-                    .padding({ left: 4, right: 2 })
-                    .fontColor('#DBEAFE')
-                    .onClick(() => {
-                      this.openRenameSessionDialog(sess);
-                    })
-                }
-                Text('×')
-                  .fontSize(13)
-                  .padding({ left: 4, right: 2 })
-                  .fontColor(this.currentSessionId === sess.sessionId ? Color.White : AppColors.DANGER)
-                  .onClick(() => {
-                    this.deleteSession(sess);
-                  })
-              }
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .borderRadius(14)
-              .backgroundColor(this.currentSessionId === sess.sessionId ? this.palette().primary : this.palette().bgCard)
-            }, (sess: ChatSessionSummary) => `${sess.sessionId}_${sess.messageCount}`)
+              }, (sess: ChatSessionSummary) => `${sess.sessionId}_${sess.messageCount}`)
+            }
           }
-          .padding({ left: 14, right: 14, top: 8, bottom: 4 })
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .align(Alignment.Start)
+          .layoutWeight(1)
+
+          Text('···')
+            .fontSize(13)
+            .fontWeight(FontWeight.Bold)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .borderRadius(14)
+            .backgroundColor(this.palette().bgCard)
+            .border({ width: 0.5, color: this.palette().border })
+            .fontColor(this.palette().textSecondary)
+            .bindMenu(this.sessionMenuItems(this.activeSessionSummary()))
         }
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-        .align(Alignment.Start)
+        .padding({ left: 14, right: 14, top: 8, bottom: 4 })
         .width('100%')
 
         this.ChatWorkspacePane()

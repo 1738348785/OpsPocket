@@ -89,6 +89,7 @@ struct Index {
       .tabBar(this.TabBarItem(4, '@', '我的'))
     }
     .vertical(isWideScreen(this.currentBreakpoint))
+    .scrollable(false)
     .barWidth(isWideScreen(this.currentBreakpoint) ? 82 : '100%')
     .barHeight(isWideScreen(this.currentBreakpoint) ? '100%' : 60)
     .barBackgroundColor(this.palette().bgCard)
