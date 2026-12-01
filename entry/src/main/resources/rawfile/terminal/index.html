@@ -13,13 +13,31 @@
       height: 100%;
       overflow: hidden;
       background-color: #0F172A;
+      -webkit-text-size-adjust: 100%;
       -webkit-tap-highlight-color: transparent;
     }
     #terminal-container {
+      position: relative;
       width: 100%;
       height: 100%;
       box-sizing: border-box;
-      padding: 6px 8px;
+      padding: 4px 6px 8px 6px;
+    }
+    #zoom-hud {
+      position: absolute;
+      top: 8px;
+      right: 10px;
+      z-index: 20;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #38BDF8;
+      font-family: ui-monospace, monospace;
+      font-size: 11px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.18s ease;
     }
     .xterm-viewport::-webkit-scrollbar {
       width: 4px;
@@ -31,17 +49,19 @@
   </style>
 </head>
 <body>
-  <div id="terminal-container"></div>
+  <div id="terminal-container"><div id="zoom-hud"></div></div>
   <script src="./xterm.js"></script>
   <script src="./addon-fit.js"></script>
   <script>
     (function () {
       var container = document.getElementById('terminal-container');
+      var zoomHud = document.getElementById('zoom-hud');
+      var zoomHudTimer = null;
       var term = new window.Terminal({
         cursorBlink: true,
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-        fontSize: 13,
-        lineHeight: 1.22,
+        fontFamily: "'HarmonyOS Sans Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace",
+        fontSize: 11,
+        lineHeight: 1.14,
         scrollback: 3000,
         convertEol: true,
         allowProposedApi: false,
@@ -118,6 +138,65 @@
         }
       });
 
+      function showZoomHud(size) {
+        if (!zoomHud) return;
+        zoomHud.textContent = size + 'px · ' + term.cols + '×' + term.rows;
+        zoomHud.style.opacity = '1';
+        if (zoomHudTimer) {
+          clearTimeout(zoomHudTimer);
+        }
+        zoomHudTimer = setTimeout(function () {
+          zoomHud.style.opacity = '0';
+        }, 900);
+      }
+
+      function applyFontSize(size, showHud, notifyHost) {
+        var clamped = Math.max(9, Math.min(18, Math.round(size)));
+        if (clamped !== term.options.fontSize) {
+          term.options.fontSize = clamped;
+          performFit();
+          if (notifyHost && window.opsBridge && typeof window.opsBridge.onFontSizeChanged === 'function') {
+            window.opsBridge.onFontSizeChanged(clamped);
+          }
+        }
+        if (showHud) {
+          showZoomHud(clamped);
+        }
+      }
+
+      var pinchActive = false;
+      var pinchStartDist = 0;
+      var pinchStartSize = 11;
+      function getTouchDistance(t1, t2) {
+        var dx = t1.clientX - t2.clientX;
+        var dy = t1.clientY - t2.clientY;
+        return Math.sqrt(dx * dx + dy * dy);
+      }
+
+      container.addEventListener('touchstart', function (e) {
+        if (e.touches && e.touches.length === 2) {
+          pinchActive = true;
+          pinchStartDist = getTouchDistance(e.touches[0], e.touches[1]);
+          pinchStartSize = typeof term.options.fontSize === 'number' ? term.options.fontSize : 11;
+          e.preventDefault();
+        }
+      }, { passive: false });
+
+      container.addEventListener('touchmove', function (e) {
+        if (pinchActive && e.touches && e.touches.length === 2 && pinchStartDist > 10) {
+          var dist = getTouchDistance(e.touches[0], e.touches[1]);
+          var nextSize = Math.round(pinchStartSize * (dist / pinchStartDist));
+          applyFontSize(nextSize, true, true);
+          e.preventDefault();
+        }
+      }, { passive: false });
+
+      container.addEventListener('touchend', function (e) {
+        if (!e.touches || e.touches.length < 2) {
+          pinchActive = false;
+        }
+      });
+
       container.addEventListener('click', function () {
         term.focus();
       });
@@ -131,10 +210,9 @@
         clear: function () {
           term.clear();
         },
-        setFontSize: function (size) {
-          if (typeof size === 'number' && size >= 9 && size <= 24) {
-            term.options.fontSize = size;
-            performFit();
+        setFontSize: function (size, showHud) {
+          if (typeof size === 'number' && size >= 9 && size <= 18) {
+            applyFontSize(size, Boolean(showHud), false);
           }
         },
         setConvertEol: function (enabled) {

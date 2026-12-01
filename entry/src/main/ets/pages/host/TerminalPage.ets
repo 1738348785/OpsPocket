@@ -18,10 +18,16 @@ import { DangerCommandDialog } from '../../components/dialogs/CommonDialogs';
 class TerminalJsBridge {
   private inputHandler: (data: string) => void;
   private resizeHandler: (cols: number, rows: number) => void;
+  private fontSizeHandler: (size: number) => void;
 
-  constructor(inputHandler: (data: string) => void, resizeHandler: (cols: number, rows: number) => void) {
+  constructor(
+    inputHandler: (data: string) => void,
+    resizeHandler: (cols: number, rows: number) => void,
+    fontSizeHandler: (size: number) => void
+  ) {
     this.inputHandler = inputHandler;
     this.resizeHandler = resizeHandler;
+    this.fontSizeHandler = fontSizeHandler;
   }
 
   onTerminalInput(data: string): void {
@@ -30,6 +36,10 @@ class TerminalJsBridge {
 
   onTerminalResize(cols: number, rows: number): void {
     this.resizeHandler(cols, rows);
+  }
+
+  onFontSizeChanged(size: number): void {
+    this.fontSizeHandler(size);
   }
 }
 
@@ -43,7 +53,7 @@ struct TerminalPage {
   @State statusLabel: string = '正在连接...';
   @State isConnected: boolean = false;
   @State lastConnectError: string = '';
-  @State fontSize: number = 13;
+  @State fontSize: number = 11;
   @State showCopilot: boolean = false;
   @State aiPrompt: string = '';
   @State aiThinking: boolean = false;
@@ -75,6 +85,13 @@ struct TerminalPage {
       this.termRows = rows;
       if (this.isConnected) {
         this.transport.resize(cols, rows);
+      }
+    },
+    (size: number) => {
+      const clamped: number = Math.max(9, Math.min(18, Math.round(size)));
+      if (clamped !== this.fontSize) {
+        this.fontSize = clamped;
+        PrefsHelper.getInstance().setTerminalFontSize(clamped).catch(() => {});
       }
     }
   );
@@ -270,6 +287,17 @@ struct TerminalPage {
       this.appendOutput(this.formatEchoPrompt());
       this.promptShown = true;
     }
+  }
+
+  private adjustFontSize(delta: number): void {
+    const nextSize: number = Math.max(9, Math.min(18, this.fontSize + delta));
+    if (nextSize === this.fontSize) {
+      showToast(delta < 0 ? '已是最小字号 (9)' : '已是最大字号 (18)');
+      return;
+    }
+    this.fontSize = nextSize;
+    PrefsHelper.getInstance().setTerminalFontSize(nextSize).catch(() => {});
+    this.runWebJs(`window.opsTerminal && window.opsTerminal.setFontSize(${nextSize}, true);`);
   }
 
   private getTerminalDisplayWidth(text: string): number {
@@ -705,10 +733,12 @@ struct TerminalPage {
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .fileAccess(true)
+        .zoomAccess(false)
+        .textZoomRatio(100)
         .javaScriptProxy({
           object: this.jsBridge,
           name: 'opsBridge',
-          methodList: ['onTerminalInput', 'onTerminalResize'],
+          methodList: ['onTerminalInput', 'onTerminalResize', 'onFontSizeChanged'],
           controller: this.webController
         })
         .onPageEnd(() => {
@@ -816,6 +846,18 @@ struct TerminalPage {
             label: '复制输出',
             onTap: () => {
               copyToClipboard(this.getRecentPlainOutput(20), '已复制最近 20 行终端输出');
+            }
+          })
+          TerminalKeyChip({
+            label: 'A-',
+            onTap: () => {
+              this.adjustFontSize(-1);
+            }
+          })
+          TerminalKeyChip({
+            label: 'A+',
+            onTap: () => {
+              this.adjustFontSize(1);
             }
           })
           TerminalKeyChip({

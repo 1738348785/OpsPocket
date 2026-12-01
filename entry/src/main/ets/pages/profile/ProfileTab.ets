@@ -26,7 +26,7 @@ export struct ProfileTab {
   @State snippetCount: number = 0;
   @State chatCount: number = 0;
   @State toolCount: number = 0;
-  @State fontSize: number = 13;
+  @State fontSize: number = 11;
   @State sshLiveMode: boolean = false;
   @State aiLiveMode: boolean = false;
   @State backupPreview: string = '';
@@ -332,7 +332,7 @@ export struct ProfileTab {
 
           Slider({
             value: this.fontSize,
-            min: 11,
+            min: 9,
             max: 18,
             step: 1
           })

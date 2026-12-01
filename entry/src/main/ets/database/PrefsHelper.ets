@@ -53,7 +53,8 @@ export class PrefsHelper {
       await this.setString('run_mode', 'live');
       await this.setString('ssh_live_mode', 'true');
       await this.setString('ai_live_mode', 'false');
-      await this.setNumber('terminal_font_size', 13);
+      await this.setNumber('terminal_font_size', 11);
+      await this.setBoolean('terminal_font_v2_migrated', true);
       await this.setBoolean('dark_mode', false);
       await this.setBoolean('simulate_load_error', false);
       await this.setString('profile_name', 'OpsPocket');
@@ -65,6 +66,14 @@ export class PrefsHelper {
       if (!nativeMigrated) {
         await this.setString('ssh_live_mode', 'true');
         await this.setBoolean('ssh_native_default_migrated', true);
+      }
+      const fontV2Migrated: boolean = await this.getBoolean('terminal_font_v2_migrated', false);
+      if (!fontV2Migrated) {
+        const curSize: number = await this.getNumber('terminal_font_size', 13);
+        if (curSize === 13) {
+          await this.setNumber('terminal_font_size', 11);
+        }
+        await this.setBoolean('terminal_font_v2_migrated', true);
       }
     }
   }
@@ -118,7 +127,7 @@ export class PrefsHelper {
   }
 
   async getTerminalFontSize(): Promise<number> {
-    return await this.getNumber('terminal_font_size', 13);
+    return await this.getNumber('terminal_font_size', 11);
   }
 
   async setTerminalFontSize(size: number): Promise<void> {
