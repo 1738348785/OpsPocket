@@ -68,7 +68,7 @@ struct SshGatewayPage {
                 this.bridgeUrl = val;
               })
 
-            TextInput({ placeholder: 'Bridge Token (X-Bridge-Token)', text: this.bridgeToken })
+            TextInput({ placeholder: 'Bridge Token (X-Bridge-Token，勿留空)', text: this.bridgeToken })
               .height(42)
               .type(InputType.Password)
               .fontColor(this.palette().textPrimary)
@@ -77,6 +77,16 @@ struct SshGatewayPage {
               .onChange((val: string) => {
                 this.bridgeToken = val;
               })
+
+            if (WsSshTransport.isPlaintextRemoteBridge(this.bridgeUrl)) {
+              Text('安全提示：检测到非本地地址使用明文 ws://，公网/跨网段强烈建议在 ssh-bridge 启用 TLS 并填写 wss:// 地址。')
+                .width('100%')
+                .padding(8)
+                .fontSize(11)
+                .fontColor(AppColors.WARNING)
+                .backgroundColor(this.palette().warningBg)
+                .borderRadius(8)
+            }
 
             Row({ space: 8 }) {
               Button('保存网关配置')
@@ -131,7 +141,7 @@ struct SshGatewayPage {
               .fontSize(13)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.palette().textPrimary)
-            Text('cd ssh-bridge && pip install -r requirements.txt\nBRIDGE_TOKEN=opspocket-dev-token python bridge_server.py')
+            Text('cd ssh-bridge && pip install -r requirements.txt\n# 设置强随机密钥，未设置时服务端每次启动会自动生成临时 Token：\nBRIDGE_TOKEN=<your-strong-token> python bridge_server.py')
               .width('100%')
               .padding(12)
               .fontSize(11)

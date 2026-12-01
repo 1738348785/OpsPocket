@@ -5,7 +5,7 @@ import { showToast } from '../../common/Utils';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { ModelFetchResult, ModelProfileItem, isLocalApiEndpoint } from '../../model/AgentModel';
 import { AgentService } from '../../services/AgentService';
-import { ModelProfileDialog } from '../../components/EditConfirmDialog';
+import { ModelProfileDialog } from '../../components/dialogs/AgentModelDialogs';
 import { EmptyStateView } from '../../components/CommonStateViews';
 
 @Entry

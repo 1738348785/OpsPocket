@@ -226,6 +226,73 @@ function findHostPortInSegment(segment: string): HostPortTarget | null {
   return null;
 }
 
+export interface ContentBlock {
+  isCode: boolean;
+  text: string;
+}
+
+export interface RenderedChatMessage {
+  msg: ChatMessageItem;
+  toolCalls: ToolCallRecord[];
+  contentBlocks: ContentBlock[];
+}
+
+export function parseToolCallsJson(raw: string): ToolCallRecord[] {
+  if (raw === '' || raw === '[]') {
+    return [];
+  }
+  try {
+    const list: ToolCallRecord[] = JSON.parse(raw) as ToolCallRecord[];
+    return Array.isArray(list) ? list : [];
+  } catch (_err) {
+    return [];
+  }
+}
+
+export function splitMessageContentBlocks(raw: string): ContentBlock[] {
+  const blocks: ContentBlock[] = [];
+  const fenceRegex: RegExp = /```(?:[a-zA-Z0-9_-]+)?\s*\n([\s\S]*?)```/g;
+  let lastIndex: number = 0;
+  let match: RegExpExecArray | null = fenceRegex.exec(raw);
+  while (match !== null) {
+    if (match.index > lastIndex) {
+      const prose: string = raw.substring(lastIndex, match.index).trim();
+      if (prose !== '') {
+        blocks.push({ isCode: false, text: prose });
+      }
+    }
+    const codeBody: string = match[1].trim();
+    if (codeBody !== '') {
+      blocks.push({ isCode: true, text: codeBody });
+    }
+    lastIndex = match.index + match[0].length;
+    match = fenceRegex.exec(raw);
+  }
+  if (lastIndex < raw.length) {
+    const tailProse: string = raw.substring(lastIndex).trim();
+    if (tailProse !== '') {
+      blocks.push({ isCode: false, text: tailProse });
+    }
+  }
+  if (blocks.length === 0) {
+    blocks.push({ isCode: false, text: raw });
+  }
+  return blocks;
+}
+
+export function buildRenderedChatMessages(list: ChatMessageItem[]): RenderedChatMessage[] {
+  const out: RenderedChatMessage[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const msg: ChatMessageItem = list[i];
+    out.push({
+      msg: msg,
+      toolCalls: parseToolCallsJson(msg.toolCallsJson),
+      contentBlocks: splitMessageContentBlocks(msg.content)
+    });
+  }
+  return out;
+}
+
 export function extractHostPortFromText(prompt: string, contextLog: string = ''): HostPortTarget | null {
   const fromPrompt: HostPortTarget | null = findHostPortInSegment(prompt);
   if (fromPrompt !== null) {

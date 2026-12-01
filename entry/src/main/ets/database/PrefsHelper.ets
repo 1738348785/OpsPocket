@@ -38,7 +38,7 @@ export class PrefsHelper {
       await this.saveModels(defaults);
       await this.setString('active_model_id', 'deepseek');
       await this.setString('bridge_url', 'ws://10.0.2.2:8765');
-      await this.setString('bridge_token', 'opspocket-dev-token');
+      await this.setString('bridge_token', '');
       await this.setString('run_mode', 'sandbox');
       await this.setString('ssh_live_mode', 'false');
       await this.setString('ai_live_mode', 'false');
@@ -171,7 +171,7 @@ export class PrefsHelper {
   }
 
   async getBridgeToken(): Promise<string> {
-    return await this.getString('bridge_token', 'opspocket-dev-token');
+    return await this.getString('bridge_token', '');
   }
 
   async setBridgeToken(token: string): Promise<void> {

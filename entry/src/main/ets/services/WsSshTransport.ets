@@ -80,14 +80,37 @@ export class WsSshTransport implements ITerminalTransport {
   private hasPendingPtyLine: boolean = false;
   private callbacks: TransportCallbacks | null = null;
 
+  static isPlaintextRemoteBridge(url: string): boolean {
+    const lower: string = url.trim().toLowerCase();
+    if (!lower.startsWith('ws://') && !lower.startsWith('http://')) {
+      return false;
+    }
+    return !lower.includes('://localhost') &&
+      !lower.includes('://127.0.0.1') &&
+      !lower.includes('://10.0.2.2') &&
+      !lower.includes('://192.168.') &&
+      !lower.includes('://10.');
+  }
+
   async connect(host: HostItem, callbacks: TransportCallbacks): Promise<void> {
     this.callbacks = callbacks;
     this.hasPendingPtyLine = false;
     const prefs: PrefsHelper = PrefsHelper.getInstance();
     const bridgeBase: string = await prefs.getBridgeUrl();
-    const token: string = await prefs.getBridgeToken();
+    const token: string = (await prefs.getBridgeToken()).trim();
+    if (token === '') {
+      callbacks.onStatusChange(false, '未配置 Token');
+      callbacks.onError('请先在「WebSocket-SSH 网关」填写与服务端一致的 Bridge Token');
+      return;
+    }
     const cleanBase: string = bridgeBase.endsWith('/') ? bridgeBase.substring(0, bridgeBase.length - 1) : bridgeBase;
-    const wsUrl: string = `${cleanBase}/ws/ssh?token=${encodeURIComponent(token)}`;
+    if (WsSshTransport.isPlaintextRemoteBridge(cleanBase)) {
+      callbacks.onOutput('[安全提示] 当前网关使用明文 ws:// 非本地地址，建议在 ssh-bridge 配置 TLS 后改用 wss://\n');
+    }
+    const wsUrl: string = `${cleanBase}/ws/ssh`;
+    const wsHeaders: Record<string, string> = {
+      'X-Bridge-Token': token
+    };
 
     const socketInst: webSocket.WebSocket = webSocket.createWebSocket();
     this.ws = socketInst;
@@ -151,7 +174,7 @@ export class WsSshTransport implements ITerminalTransport {
     });
 
     try {
-      await socketInst.connect(wsUrl);
+      await socketInst.connect(wsUrl, { header: wsHeaders });
     } catch (err) {
       if (this.ws === socketInst) {
         this.connected = false;

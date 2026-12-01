@@ -12,7 +12,7 @@ import { AgentReply, AgentService } from '../../services/AgentService';
 import { ITerminalTransport } from '../../services/ITerminalTransport';
 import { MockShellTransport } from '../../services/MockShellTransport';
 import { WsSshTransport } from '../../services/WsSshTransport';
-import { DangerCommandDialog } from '../../components/EditConfirmDialog';
+import { DangerCommandDialog } from '../../components/dialogs/CommonDialogs';
 
 @Entry
 @Component
@@ -40,6 +40,7 @@ struct TerminalPage {
   private transport: ITerminalTransport = new MockShellTransport();
   private scroller: Scroller = new Scroller();
   private dangerDialog: CustomDialogController | null = null;
+  private scrollTimer: number = -1;
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
@@ -114,6 +115,10 @@ struct TerminalPage {
   }
 
   aboutToDisappear(): void {
+    if (this.scrollTimer !== -1) {
+      clearTimeout(this.scrollTimer);
+      this.scrollTimer = -1;
+    }
     this.transport.disconnect();
   }
 
@@ -123,18 +128,15 @@ struct TerminalPage {
     this.pendingLine = res.pendingLine;
 
     if (res.completedLines.length > 0) {
-      const merged: TerminalLine[] = [];
-      for (let i = 0; i < this.lines.length; i++) {
-        merged.push(this.lines[i]);
-      }
-      for (let i = 0; i < res.completedLines.length; i++) {
-        merged.push(res.completedLines[i]);
-      }
-      this.lines = merged.slice(-240);
+      const combined: TerminalLine[] = this.lines.concat(res.completedLines);
+      this.lines = combined.length > 240 ? combined.slice(combined.length - 240) : combined;
     }
-    setTimeout(() => {
-      this.scroller.scrollEdge(Edge.Bottom);
-    }, 40);
+    if (this.scrollTimer === -1) {
+      this.scrollTimer = setTimeout(() => {
+        this.scrollTimer = -1;
+        this.scroller.scrollEdge(Edge.Bottom);
+      }, 40);
+    }
   }
 
   private async connectHost(forceSandbox: boolean = false): Promise<void> {
@@ -379,7 +381,7 @@ struct TerminalPage {
 
           if (this.showCopilot) {
             Column() {
-              this.CopilotPane(true)
+              this.CopilotPane()
             }
             .layoutWeight(2)
             .height('100%')
@@ -394,7 +396,7 @@ struct TerminalPage {
         Column() {
           this.TerminalCorePane()
           if (this.showCopilot) {
-            this.CopilotPane(false)
+            this.CopilotPane()
           }
         }
         .layoutWeight(1)
@@ -463,44 +465,41 @@ struct TerminalPage {
 
       Scroll() {
         Row({ space: 6 }) {
-          this.KeyChip('^C', () => {
-            this.transport.sendRaw('\x03');
-          })
-          this.KeyChip('Tab补全', async () => {
-            const completed: string = await this.transport.autocomplete(this.cmdInput);
-            if (completed !== '' && completed !== this.cmdInput) {
-              this.cmdInput = completed;
+          TerminalKeyChip({ label: '^C', onTap: () => { this.transport.sendRaw('\x03'); } })
+          TerminalKeyChip({
+            label: 'Tab补全',
+            onTap: async () => {
+              const completed: string = await this.transport.autocomplete(this.cmdInput);
+              if (completed !== '' && completed !== this.cmdInput) {
+                this.cmdInput = completed;
+              }
             }
           })
-          this.KeyChip('↑', () => {
-            this.stepHistory(-1);
-          })
-          this.KeyChip('↓', () => {
-            this.stepHistory(1);
-          })
-          this.KeyChip('|', () => {
-            this.cmdInput = `${this.cmdInput} | `;
-          })
-          this.KeyChip('&&', () => {
-            this.cmdInput = `${this.cmdInput} && `;
-          })
-          this.KeyChip('sudo ', () => {
-            this.cmdInput = `${this.cmdInput}sudo `;
-          })
-          this.KeyChip('复制输出', () => {
-            const tail: TerminalLine[] = this.lines.slice(-15);
-            const textArr: string[] = [];
-            for (let i = 0; i < tail.length; i++) {
-              textArr.push(tail[i].text);
+          TerminalKeyChip({ label: '↑', onTap: () => { this.stepHistory(-1); } })
+          TerminalKeyChip({ label: '↓', onTap: () => { this.stepHistory(1); } })
+          TerminalKeyChip({ label: '|', onTap: () => { this.cmdInput = `${this.cmdInput} | `; } })
+          TerminalKeyChip({ label: '&&', onTap: () => { this.cmdInput = `${this.cmdInput} && `; } })
+          TerminalKeyChip({ label: 'sudo ', onTap: () => { this.cmdInput = `${this.cmdInput}sudo `; } })
+          TerminalKeyChip({
+            label: '复制输出',
+            onTap: () => {
+              const tail: TerminalLine[] = this.lines.slice(-15);
+              const textArr: string[] = [];
+              for (let i = 0; i < tail.length; i++) {
+                textArr.push(tail[i].text);
+              }
+              if (this.pendingLine !== null) {
+                textArr.push(this.pendingLine.text);
+              }
+              copyToClipboard(textArr.join('\n'), '已复制最近 15 行终端输出');
             }
-            if (this.pendingLine !== null) {
-              textArr.push(this.pendingLine.text);
-            }
-            copyToClipboard(textArr.join('\n'), '已复制最近 15 行终端输出');
           })
-          this.KeyChip('清屏', () => {
-            this.lines = [];
-            this.pendingLine = null;
+          TerminalKeyChip({
+            label: '清屏',
+            onTap: () => {
+              this.lines = [];
+              this.pendingLine = null;
+            }
           })
         }
         .padding({ left: 10, right: 10, top: 4, bottom: 6 })
@@ -555,7 +554,7 @@ struct TerminalPage {
   }
 
   @Builder
-  CopilotPane(isSidebar: boolean) {
+  CopilotPane() {
     Column({ space: 8 }) {
       Row() {
         Text('AI 终端副驾驶')
@@ -599,7 +598,7 @@ struct TerminalPage {
           Text('AI 正在分析终端上下文...').fontSize(12).fontColor(this.palette().textSecondary)
         }
       } else if (this.aiAnswer !== '') {
-        if (isSidebar) {
+        if (isWideScreen(this.currentBreakpoint)) {
           Scroll() {
             Text(this.aiAnswer)
               .fontSize(12)
@@ -661,7 +660,7 @@ struct TerminalPage {
               })
           }
         }
-      } else if (isSidebar) {
+      } else if (isWideScreen(this.currentBreakpoint)) {
         Text('点击上方「AI诊断」分析最近终端输出，或在输入框描述想要执行的运维目标。')
           .fontSize(12)
           .fontColor(this.palette().textMuted)
@@ -671,12 +670,17 @@ struct TerminalPage {
     .width('100%')
     .padding(12)
     .backgroundColor(this.palette().bgCard)
-    .border(isSidebar ? { width: 0 } : { width: { top: 1 }, color: this.palette().border })
+    .border(isWideScreen(this.currentBreakpoint) ? { width: 0 } : { width: { top: 1 }, color: this.palette().border })
   }
+}
 
-  @Builder
-  KeyChip(label: string, handler: () => void) {
-    Text(label)
+@Component
+struct TerminalKeyChip {
+  @Prop label: string = '';
+  onTap: () => void = () => {};
+
+  build() {
+    Text(this.label)
       .textAlign(TextAlign.Center)
       .fontSize(11)
       .fontFamily('monospace')
@@ -685,7 +689,7 @@ struct TerminalPage {
       .backgroundColor('#1E293B')
       .borderRadius(6)
       .onClick(() => {
-        handler();
+        this.onTap();
       })
   }
 }

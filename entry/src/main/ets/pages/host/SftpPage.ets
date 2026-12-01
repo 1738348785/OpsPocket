@@ -11,14 +11,14 @@ import { ITerminalTransport } from '../../services/ITerminalTransport';
 import { MockShellTransport } from '../../services/MockShellTransport';
 import { WsSshTransport } from '../../services/WsSshTransport';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
+import { ConfirmActionDialog } from '../../components/dialogs/CommonDialogs';
 import {
   ChmodPathDialog,
-  ConfirmActionDialog,
   MkdirDialog,
   NewFileDialog,
   RenamePathDialog,
   TextFileEditDialog
-} from '../../components/EditConfirmDialog';
+} from '../../components/dialogs/SftpDialogs';
 
 interface SftpParams {
   hostId?: number;

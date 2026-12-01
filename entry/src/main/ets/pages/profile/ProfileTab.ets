@@ -10,7 +10,7 @@ import { PrefsHelper } from '../../database/PrefsHelper';
 import { RdbHelper } from '../../database/RdbHelper';
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
 import { ProfileInfo } from '../../model/AgentModel';
-import { ConfirmActionDialog, ImportBackupDialog, ProfileEditDialog } from '../../components/EditConfirmDialog';
+import { ConfirmActionDialog, ImportBackupDialog, ProfileEditDialog } from '../../components/dialogs/CommonDialogs';
 
 @Component
 export struct ProfileTab {

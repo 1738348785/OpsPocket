@@ -4,7 +4,7 @@ import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManag
 import { copyToClipboard, formatTimestamp, showToast } from '../../common/Utils';
 import { CommandBugDao } from '../../database/CommandBugDao';
 import { BugStatus, CommandBugItem, EntryKind, createDefaultCommandBug } from '../../model/CommandBugModel';
-import { QuickNoteDialog } from '../../components/EditConfirmDialog';
+import { QuickNoteDialog } from '../../components/dialogs/AgentModelDialogs';
 
 interface SnippetDetailParams {
   id?: number;

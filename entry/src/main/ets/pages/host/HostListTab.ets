@@ -7,7 +7,7 @@ import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { HostItem, createDefaultHost } from '../../model/HostModel';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
-import { HostEditDialog } from '../../components/EditConfirmDialog';
+import { HostEditDialog } from '../../components/dialogs/HostEditDialog';
 
 @Component
 export struct HostListTab {

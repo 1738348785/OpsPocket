@@ -63,23 +63,103 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function hasDangerousRmFlags(segment: string): boolean {
+  const rmMatch: RegExpMatchArray | null = segment.match(/(?:^|\s)(?:sudo\s+)?(?:\/[a-z0-9_.-]+\/)*rm\s+([^\n]+)/);
+  if (rmMatch === null || rmMatch.length < 2) {
+    return false;
+  }
+  const tokens: string[] = rmMatch[1].split(/\s+/);
+  let hasRecursive: boolean = false;
+  let hasForce: boolean = false;
+  let targetsRoot: boolean = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok: string = tokens[i];
+    if (tok === '--recursive') {
+      hasRecursive = true;
+    } else if (tok === '--force') {
+      hasForce = true;
+    } else if (tok.startsWith('-') && !tok.startsWith('--')) {
+      if (tok.includes('r') || tok.includes('R')) {
+        hasRecursive = true;
+      }
+      if (tok.includes('f')) {
+        hasForce = true;
+      }
+    } else if (tok === '/' || tok === '/*' || tok === '/etc' || tok === '/usr' || tok === '/var' || tok === '/boot') {
+      targetsRoot = true;
+    }
+  }
+  return (hasRecursive && hasForce) || (hasRecursive && targetsRoot);
+}
+
+function hasDangerousChmod(segment: string): boolean {
+  if (!/(?:^|\s)(?:sudo\s+)?(?:\/[a-z0-9_.-]+\/)*chmod\b/.test(segment)) {
+    return false;
+  }
+  const tokens: string[] = segment.split(/\s+/);
+  let hasRecursive: boolean = false;
+  let has777: boolean = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok: string = tokens[i];
+    if (tok === '-r' || tok === '--recursive') {
+      hasRecursive = true;
+    } else if (tok === '777' || tok === '0777' || tok === 'a+rwx') {
+      has777 = true;
+    }
+  }
+  return hasRecursive && has777;
+}
+
 export function isDangerousCommand(cmd: string): string {
-  const normalized: string = cmd.trim().toLowerCase().replace(/\s+/g, ' ');
+  // Collapse whitespace and strip simple quote/backslash obfuscation (e.g. r\m, "rm")
+  const normalized: string = cmd
+    .trim()
+    .replace(/['"\\]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (normalized === '') {
+    return '';
+  }
+
   for (let i = 0; i < DANGEROUS_PATTERNS.length; i++) {
     const pattern: string = DANGEROUS_PATTERNS[i];
     if (normalized.includes(pattern)) {
       return `检测到高危指令特征「${pattern}」，直接执行可能导致数据丢失或服务中断。`;
     }
   }
+
+  if (/\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|da|a)?sh\b/.test(normalized)) {
+    return '检测到高危远程脚本管道执行（curl/wget | sh），请先下载脚本审计后再执行。';
+  }
+
+  const segments: string[] = normalized.split(/(?:&&|\|\||[;\n|])/);
+  for (let i = 0; i < segments.length; i++) {
+    const seg: string = segments[i].trim();
+    if (seg === '') {
+      continue;
+    }
+    if (hasDangerousRmFlags(seg)) {
+      return '检测到高危递归/强制删除指令（rm -rf / rm -Rf 等），直接执行可能导致不可逆数据丢失。';
+    }
+    if (hasDangerousChmod(seg)) {
+      return '检测到高危递归放开权限指令（chmod -R 777），可能破坏系统与服务安全边界。';
+    }
+  }
+
   const extraRegexes: RegExp[] = [
-    /\brm\s+(?:-[a-z]*r[a-z]*\s+-[a-z]*f[a-z]*|-[a-z]*f[a-z]*\s+-[a-z]*r[a-z]*|-[a-z]*(?:rf|fr)[a-z]*)\b/,
-    /\bchmod\s+-r\s+777\s+\//,
-    /\bkill\s+-9\s+-1\b/,
-    /\b(halt|init\s+0)\b/
+    /(?:^|\s)(?:sudo\s+)?(shutdown|reboot|poweroff|halt|telinit\s+[06]|init\s+[06]|systemctl\s+(?:poweroff|halt|reboot|kexec))\b/,
+    /(?:^|\s)(?:sudo\s+)?kill\s+(?:-[a-z0-9]+\s+)*-1\b/,
+    /(?:^|\s)(?:sudo\s+)?killall\s+-9\b/,
+    /(?:^|\s)(?:sudo\s+)?(?:mkfs(?:\.[a-z0-9]+)?|wipefs|shred)\b/,
+    /(?:^|\s)(?:sudo\s+)?dd\s+[^\n]*\bof=\/dev\//,
+    />\s*\/dev\/(?:sd|hd|vd|nvme|mmcblk|xvd)/,
+    />\s*\/etc\/(?:passwd|shadow|sudoers|fstab)\b/,
+    /(?:^|\s)(?:sudo\s+)?mv\s+\/\S*\s+\/dev\/null\b/,
+    /:\s*\(\s*\)\s*\{/
   ];
   for (let i = 0; i < extraRegexes.length; i++) {
     if (extraRegexes[i].test(normalized)) {
-      return '检测到高危指令特征，直接执行可能导致数据丢失或系统中断。';
+      return '检测到高危系统操作特征，直接执行可能导致数据丢失或主机中断。';
     }
   }
   return '';

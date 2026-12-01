@@ -29,5 +29,6 @@ venv/
 
 # Secrets & OS
 .env
+.opspocket_known_hosts
 .DS_Store
 Thumbs.db

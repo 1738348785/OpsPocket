@@ -103,9 +103,11 @@ export const DANGEROUS_PATTERNS: string[] = [
   'shutdown',
   'reboot',
   'poweroff',
+  'halt',
   'chmod -r 777 /',
   ':(){',
-  '> /dev/sd'
+  '> /dev/sd',
+  'kill -9 -1'
 ];
 
 export const PAGE_SIZE: number = 6;
