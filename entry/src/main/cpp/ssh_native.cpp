@@ -1,5 +1,6 @@
 #include "napi/native_api.h"
 #include "hilog/log.h"
+#include "local_tools_native.h"
 
 #include <libssh2.h>
 #include <libssh2_sftp.h>
@@ -1826,7 +1827,13 @@ static napi_value Init(napi_env env, napi_value exports) {
         { "sftpDownloadToFd", nullptr, NapiSftpDownloadToFd, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpUploadFromFd", nullptr, NapiSftpUploadFromFd, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "removeKnownHost", nullptr, NapiRemoveKnownHost, nullptr, nullptr, nullptr, napi_default, nullptr },
-        { "clearKnownHosts", nullptr, NapiClearKnownHosts, nullptr, nullptr, nullptr, napi_default, nullptr }
+        { "clearKnownHosts", nullptr, NapiClearKnownHosts, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "localSysInfo", nullptr, opspocket_local::NapiLocalSysInfo, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "localNetworkInterfaces", nullptr, opspocket_local::NapiLocalNetworkInterfaces, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "localDnsResolve", nullptr, opspocket_local::NapiLocalDnsResolve, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "localPingOnce", nullptr, opspocket_local::NapiLocalPingOnce, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "localScanPorts", nullptr, opspocket_local::NapiLocalScanPorts, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "localInspectX509Cert", nullptr, opspocket_local::NapiLocalInspectX509Cert, nullptr, nullptr, nullptr, napi_default, nullptr }
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

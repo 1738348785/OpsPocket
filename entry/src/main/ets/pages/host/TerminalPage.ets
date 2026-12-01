@@ -1,7 +1,7 @@
 import { KeyboardAvoidMode, router } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
 import { isWideScreen } from '../../common/BreakpointSystem';
-import { AppColors, QUICK_COMMANDS, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
+import { AppColors, LOCAL_QUICK_COMMANDS, QUICK_COMMANDS, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { StreamChunkResult, TerminalLine, appendAnsiStreamChunk } from '../../common/AnsiParser';
 import { ThemePalette, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, isDangerousCommand, showToast } from '../../common/Utils';
@@ -101,7 +101,9 @@ struct TerminalPage {
     this.fontSize = await PrefsHelper.getInstance().getTerminalFontSize();
     const rawParams: Object | undefined = router.getParams();
     let hostId: number = 0;
+    let hostModeParam: string = '';
     let initialCmd: string = '';
+    let autoExecute: boolean = false;
     let diagnosePath: string = '';
     let diagnoseContent: string = '';
 
@@ -110,8 +112,14 @@ struct TerminalPage {
       if (p.hostId !== undefined) {
         hostId = p.hostId;
       }
+      if (p.hostMode !== undefined) {
+        hostModeParam = p.hostMode;
+      }
       if (p.initialCommand !== undefined) {
         initialCmd = p.initialCommand;
+      }
+      if (p.autoExecute === true) {
+        autoExecute = true;
       }
       if (p.diagnoseFilePath !== undefined) {
         diagnosePath = p.diagnoseFilePath;
@@ -122,6 +130,32 @@ struct TerminalPage {
     }
 
     let found: HostItem | null = hostId > 0 ? await HostDao.getById(hostId) : null;
+    if (found === null && hostModeParam === 'local') {
+      const localList: HostItem[] = await HostDao.queryPage('本机终端', 0, 5);
+      for (let i = 0; i < localList.length; i++) {
+        if (localList[i].mode === 'local') {
+          found = localList[i];
+          break;
+        }
+      }
+      if (found === null) {
+        found = {
+          id: 0,
+          name: 'Local（本机网络与工具终端）',
+          mode: 'local',
+          host: 'localhost',
+          port: 0,
+          username: 'local',
+          authType: 'password',
+          password: '',
+          privateKey: '',
+          groupName: '本机终端',
+          remark: '',
+          isPinned: true,
+          updatedAt: Date.now()
+        };
+      }
+    }
     if (found === null) {
       const list: HostItem[] = await HostDao.queryPage('全部', 0, 1);
       if (list.length > 0) {
@@ -150,7 +184,11 @@ struct TerminalPage {
 
     await this.connectHost();
     if (initialCmd !== '') {
-      this.cmdInput = initialCmd;
+      if (autoExecute) {
+        this.executeCommand(initialCmd, true);
+      } else {
+        this.cmdInput = initialCmd;
+      }
     }
     if (diagnosePath !== '' && diagnoseContent !== '') {
       this.appendOutput(`[SFTP 传入诊断上下文] ${diagnosePath}\n`);
@@ -214,15 +252,57 @@ struct TerminalPage {
     }
   }
 
+  private getTerminalDisplayWidth(text: string): number {
+    let width: number = 0;
+    for (let i = 0; i < text.length; i++) {
+      width += text.charCodeAt(i) > 127 ? 2 : 1;
+    }
+    return width;
+  }
+
+  private replaceSandboxLineBuf(nextText: string): void {
+    const prevWidth: number = this.getTerminalDisplayWidth(this.sandboxLineBuf);
+    let seq: string = '';
+    for (let i = 0; i < prevWidth; i++) {
+      seq += '\b \b';
+    }
+    seq += nextText;
+    this.sandboxLineBuf = nextText;
+    if (seq !== '') {
+      this.appendOutput(seq);
+    }
+  }
+
+  private handleSandboxTabComplete(): void {
+    const targetPrefix: string = this.sandboxLineBuf;
+    this.transport.autocomplete(targetPrefix).then((completed: string) => {
+      if (completed !== '' && completed !== targetPrefix && this.sandboxLineBuf === targetPrefix) {
+        this.replaceSandboxLineBuf(completed);
+      }
+    }).catch(() => {});
+  }
+
   private handleTerminalInputFromWeb(data: string): void {
     if (!this.transport.shouldEchoCommand()) {
       this.transport.sendRaw(data);
       return;
     }
-    // Line-buffered editing when interacting directly inside xterm during Sandbox mode
+    if (data === '\x1b[A' || data === '\x1b[B') {
+      const direction: number = data === '\x1b[A' ? -1 : 1;
+      if (this.cmdHistory.length > 0) {
+        this.stepHistory(direction);
+        this.replaceSandboxLineBuf(this.cmdInput);
+      }
+      return;
+    }
+    // Line-buffered editing when interacting directly inside xterm during Sandbox / Local mode
     for (let i = 0; i < data.length; i++) {
       const ch: string = data.charAt(i);
-      if (ch === '\r' || ch === '\n') {
+      if (ch === '\x1b') {
+        break;
+      } else if (ch === '\t') {
+        this.handleSandboxTabComplete();
+      } else if (ch === '\r' || ch === '\n') {
         const line: string = this.sandboxLineBuf.trim();
         this.sandboxLineBuf = '';
         this.appendOutput('\r\n');
@@ -231,8 +311,10 @@ struct TerminalPage {
         }
       } else if (ch === '\x7f' || ch === '\b') {
         if (this.sandboxLineBuf.length > 0) {
+          const removed: string = this.sandboxLineBuf.charAt(this.sandboxLineBuf.length - 1);
+          const eraseCols: number = removed.charCodeAt(0) > 127 ? 2 : 1;
           this.sandboxLineBuf = this.sandboxLineBuf.substring(0, this.sandboxLineBuf.length - 1);
-          this.appendOutput('\b \b');
+          this.appendOutput(eraseCols === 2 ? '\b\b  \b\b' : '\b \b');
         }
       } else if (ch === '\x03') {
         this.sandboxLineBuf = '';
@@ -341,8 +423,9 @@ struct TerminalPage {
   }
 
   private forceRunCommand(cmd: string, echoPrompt: boolean = true): void {
+    const hostTag: string = this.host.mode === 'local' ? 'device' : this.host.name;
     if (echoPrompt && this.transport.shouldEchoCommand()) {
-      this.appendOutput(`${this.host.username}@${this.host.name}:${this.transport.getCwd()}$ ${cmd}\n`);
+      this.appendOutput(`${this.host.username}@${hostTag}:${this.transport.getCwd()}$ ${cmd}\n`);
     }
     this.cmdInput = '';
     this.transport.sendCommand(cmd);
@@ -450,14 +533,14 @@ struct TerminalPage {
             })
         }
 
-        Button('SFTP')
+        Button(this.host.mode === 'local' ? '本地目录' : 'SFTP')
           .height(32)
           .fontSize(12)
           .padding({ left: 10, right: 10 })
           .backgroundColor(AppColors.BG_TERMINAL_BAR)
           .fontColor(AppColors.TEXT_TERMINAL_CYAN)
           .onClick(() => {
-            const routeParams: SftpRouteParams = { hostId: this.host.id };
+            const routeParams: SftpRouteParams = { hostId: this.host.id, hostMode: this.host.mode };
             router.pushUrl({
               url: Routes.SFTP,
               params: routeParams
@@ -494,14 +577,16 @@ struct TerminalPage {
             .onClick(() => {
               this.connectHost(false);
             })
-          Button('切沙箱演练')
-            .height(28)
-            .fontSize(11)
-            .backgroundColor(this.palette().primaryLight)
-            .fontColor(this.palette().primary)
-            .onClick(() => {
-              this.connectHost(true);
-            })
+          if (this.host.mode === 'ssh') {
+            Button('切沙箱演练')
+              .height(28)
+              .fontSize(11)
+              .backgroundColor(this.palette().primaryLight)
+              .fontColor(this.palette().primary)
+              .onClick(() => {
+                this.connectHost(true);
+              })
+          }
         }
         .width('100%')
         .padding({ left: 10, right: 10, top: 6, bottom: 6 })
@@ -568,7 +653,7 @@ struct TerminalPage {
 
       Scroll() {
         Row({ space: 6 }) {
-          ForEach(QUICK_COMMANDS, (qCmd: string) => {
+          ForEach(this.host.mode === 'local' ? LOCAL_QUICK_COMMANDS : QUICK_COMMANDS, (qCmd: string) => {
             Text(qCmd)
               .fontSize(11)
               .fontFamily('monospace')
@@ -641,7 +726,11 @@ struct TerminalPage {
           TerminalKeyChip({ label: '→', onTap: () => { this.sendBytesToTerminal('\x1b[C'); } })
           TerminalKeyChip({ label: '|', onTap: () => { this.cmdInput = `${this.cmdInput} | `; } })
           TerminalKeyChip({ label: '&&', onTap: () => { this.cmdInput = `${this.cmdInput} && `; } })
-          TerminalKeyChip({ label: 'sudo ', onTap: () => { this.cmdInput = `${this.cmdInput}sudo `; } })
+          if (this.host.mode === 'local') {
+            TerminalKeyChip({ label: 'netcheck', onTap: () => { this.executeCommand('netcheck'); } })
+          } else {
+            TerminalKeyChip({ label: 'sudo ', onTap: () => { this.cmdInput = `${this.cmdInput}sudo `; } })
+          }
           TerminalKeyChip({
             label: '复制输出',
             onTap: () => {

@@ -18,6 +18,10 @@ export class PrefsHelper {
     return PrefsHelper.instance;
   }
 
+  getFilesDir(): string {
+    return this.filesDir;
+  }
+
   getKnownHostsPath(): string {
     if (this.filesDir === '') {
       return '';
@@ -160,6 +164,14 @@ export class PrefsHelper {
 
   async setSimulateLoadError(enabled: boolean): Promise<void> {
     await this.setBoolean('simulate_load_error', enabled);
+  }
+
+  async getLocalTerminalSeeded(): Promise<boolean> {
+    return await this.getBoolean('local_terminal_seeded', false);
+  }
+
+  async setLocalTerminalSeeded(seeded: boolean): Promise<void> {
+    await this.setBoolean('local_terminal_seeded', seeded);
   }
 
   async getDarkMode(): Promise<boolean> {

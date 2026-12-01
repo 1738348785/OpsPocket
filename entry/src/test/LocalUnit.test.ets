@@ -1,6 +1,14 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { parseAnsiTextToLines, appendAnsiStreamChunk } from '../main/ets/common/AnsiParser';
 import {
+  applyTextPipelineStage,
+  getPortServiceLabel,
+  matchLocalAutocomplete,
+  normalizeSandboxPath,
+  parsePortSpec,
+  parseShellPipeline
+} from '../main/ets/common/LocalShellParser';
+import {
   computeBaseSummaryText,
   formatBaseValue,
   fromBase64,
@@ -143,6 +151,44 @@ export default function localUnitTest() {
       expect(rendered[0].toolCalls[0].toolName).assertEqual('list_hosts');
       expect(rendered[0].contentBlocks.length).assertEqual(3);
       expect(rendered[0].contentBlocks[1].isCode).assertTrue();
+    });
+
+    it('localShellParserParsesPipelinesRedirectsAndQuotes', 0, () => {
+      const pipe = parseShellPipeline('echo "hello | world" | grep -i hello >> out.log');
+      expect(pipe.error).assertEqual('');
+      expect(pipe.stages.length).assertEqual(2);
+      expect(pipe.stages[0].cmd).assertEqual('echo');
+      expect(pipe.stages[0].args[0]).assertEqual('hello | world');
+      expect(pipe.stages[1].cmd).assertEqual('grep');
+      expect(pipe.redirectMode).assertEqual('append');
+      expect(pipe.redirectTarget).assertEqual('out.log');
+
+      const badQuote = parseShellPipeline('echo "unterminated');
+      expect(badQuote.error !== '').assertTrue();
+
+      const badPipe = parseShellPipeline('ls |');
+      expect(badPipe.error !== '').assertTrue();
+    });
+
+    it('localShellParserNormalizesPathsPortsAndTextStages', 0, () => {
+      expect(normalizeSandboxPath('/logs/app', '../../etc/./hosts')).assertEqual('/etc/hosts');
+      expect(normalizeSandboxPath('/sub', '~/README.txt')).assertEqual('/README.txt');
+      expect(normalizeSandboxPath('/', '../../../')).assertEqual('/');
+
+      const ports: number[] = parsePortSpec('22,80-82,22,443');
+      expect(ports.join(',')).assertEqual('22,80,81,82,443');
+      expect(getPortServiceLabel(22)).assertEqual('SSH');
+      expect(getPortServiceLabel(443)).assertEqual('HTTPS');
+      expect(getPortServiceLabel(55555)).assertEqual('TCP');
+
+      const lines: string = 'Alpha\nbeta\nbeta\nALPHA ok\n';
+      expect(applyTextPipelineStage(lines, 'grep', ['-in', 'alpha'])).assertEqual('1:Alpha\n4:ALPHA ok');
+      expect(applyTextPipelineStage(lines, 'uniq', [])).assertEqual('Alpha\nbeta\nALPHA ok');
+      expect(applyTextPipelineStage(lines, 'wc', ['-l'])).assertEqual('4');
+      expect(applyTextPipelineStage('a\nb\nc', 'tail', ['-n', '2'])).assertEqual('b\nc');
+
+      expect(matchLocalAutocomplete('netc', [])).assertEqual('netcheck ');
+      expect(matchLocalAutocomplete('cat READ', ['README.txt', 'notes.md'])).assertEqual('cat README.txt');
     });
   });
 }

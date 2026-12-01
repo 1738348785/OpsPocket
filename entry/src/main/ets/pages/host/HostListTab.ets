@@ -44,17 +44,20 @@ export struct HostListTab {
   }
 
   private getHostSummaryText(): string {
+    let localCnt: number = 0;
     let sandboxCnt: number = 0;
     let sshCnt: number = 0;
     for (let i = 0; i < this.hosts.length; i++) {
-      if (this.hosts[i].mode === 'sandbox') {
+      if (this.hosts[i].mode === 'local') {
+        localCnt += 1;
+      } else if (this.hosts[i].mode === 'sandbox') {
         sandboxCnt += 1;
       } else {
         sshCnt += 1;
       }
     }
     const totalSuffix: string = this.totalHostCount > this.hosts.length ? `共 ${this.totalHostCount} 台 · ` : '';
-    return `${totalSuffix}已显示 ${this.hosts.length} 台 · 沙箱 ${sandboxCnt} · SSH ${sshCnt} · ${this.sshEngineHint}`;
+    return `${totalSuffix}已显示 ${this.hosts.length} 台 · 本机 ${localCnt} · 沙箱 ${sandboxCnt} · SSH ${sshCnt} · ${this.sshEngineHint}`;
   }
 
   async loadInitial(silent: boolean = false): Promise<void> {
@@ -264,13 +267,13 @@ export struct HostListTab {
                   ListItem() {
                     Column({ space: 8 }) {
                       Row({ space: 8 }) {
-                        Text(item.mode === 'sandbox' ? '沙箱' : (item.authType === 'key' ? 'SSH·密钥' : 'SSH·密码'))
+                        Text(item.mode === 'local' ? 'LOCAL' : (item.mode === 'sandbox' ? '沙箱' : (item.authType === 'key' ? 'SSH·密钥' : 'SSH·密码')))
                           .fontSize(11)
                           .fontWeight(FontWeight.Bold)
                           .padding({ left: 8, right: 8, top: 3, bottom: 3 })
                           .borderRadius(6)
                           .backgroundColor(item.mode === 'sandbox' ? this.palette().successBg : this.palette().primaryLight)
-                          .fontColor(item.mode === 'sandbox' ? AppColors.SUCCESS : this.palette().primary)
+                          .fontColor(item.mode === 'local' ? AppColors.CYAN : (item.mode === 'sandbox' ? AppColors.SUCCESS : this.palette().primary))
 
                         Text(item.name)
                           .fontSize(15)
@@ -295,7 +298,9 @@ export struct HostListTab {
                       .width('100%')
 
                       Row({ space: 6 }) {
-                        Text(`${item.username}@${item.host}:${item.port}  ·  ${item.groupName}`)
+                        Text(item.mode === 'local'
+                          ? `local@device  ·  ${item.groupName}  ·  ~/local_home`
+                          : `${item.username}@${item.host}:${item.port}  ·  ${item.groupName}`)
                           .fontSize(12)
                           .fontFamily('monospace')
                           .fontColor(this.palette().textSecondary)
@@ -303,18 +308,20 @@ export struct HostListTab {
                           .maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-                        Text('复制SSH')
-                          .fontSize(10)
-                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                          .borderRadius(6)
-                          .backgroundColor(this.palette().bgInput)
-                          .fontColor(this.palette().textSecondary)
-                          .onClick(() => {
-                            const sshCmd: string = item.port === 22
-                              ? `ssh ${item.username}@${item.host}`
-                              : `ssh -p ${item.port} ${item.username}@${item.host}`;
-                            copyToClipboard(sshCmd, `已复制: ${sshCmd}`);
-                          })
+                        if (item.mode !== 'local') {
+                          Text('复制SSH')
+                            .fontSize(10)
+                            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                            .borderRadius(6)
+                            .backgroundColor(this.palette().bgInput)
+                            .fontColor(this.palette().textSecondary)
+                            .onClick(() => {
+                              const sshCmd: string = item.port === 22
+                                ? `ssh ${item.username}@${item.host}`
+                                : `ssh -p ${item.port} ${item.username}@${item.host}`;
+                              copyToClipboard(sshCmd, `已复制: ${sshCmd}`);
+                            })
+                        }
                       }
                       .width('100%')
 
@@ -335,14 +342,14 @@ export struct HostListTab {
                           .backgroundColor(AppColors.BG_TERMINAL)
                           .fontColor(AppColors.TEXT_TERMINAL_CYAN)
                           .onClick(() => {
-                            const routeParams: TerminalRouteParams = { hostId: item.id };
+                            const routeParams: TerminalRouteParams = { hostId: item.id, hostMode: item.mode };
                             router.pushUrl({
                               url: Routes.TERMINAL,
                               params: routeParams
                             });
                           })
 
-                        Button('SFTP')
+                        Button(item.mode === 'local' ? '本地目录' : 'SFTP')
                           .layoutWeight(1)
                           .height(32)
                           .fontSize(12)
@@ -350,7 +357,7 @@ export struct HostListTab {
                           .backgroundColor(this.palette().primaryLight)
                           .fontColor(this.palette().primary)
                           .onClick(() => {
-                            const routeParams: SftpRouteParams = { hostId: item.id };
+                            const routeParams: SftpRouteParams = { hostId: item.id, hostMode: item.mode };
                             router.pushUrl({
                               url: Routes.SFTP,
                               params: routeParams
@@ -368,6 +375,25 @@ export struct HostListTab {
                               const routeParams: ProbeRouteParams = { host: item.host, port: item.port };
                               router.pushUrl({
                                 url: Routes.NET_PROBE,
+                                params: routeParams
+                              });
+                            })
+                        } else if (item.mode === 'local') {
+                          Button('体检')
+                            .height(32)
+                            .fontSize(12)
+                            .padding({ left: 11, right: 11 })
+                            .backgroundColor(this.palette().bgInput)
+                            .fontColor(AppColors.CYAN)
+                            .onClick(() => {
+                              const routeParams: TerminalRouteParams = {
+                                hostId: item.id,
+                                hostMode: 'local',
+                                initialCommand: 'netcheck',
+                                autoExecute: true
+                              };
+                              router.pushUrl({
+                                url: Routes.TERMINAL,
                                 params: routeParams
                               });
                             })

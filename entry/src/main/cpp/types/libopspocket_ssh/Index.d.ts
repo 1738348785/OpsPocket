@@ -54,5 +54,86 @@ export const sftpDelete: (config: NativeHostConfig, targetPath: string) => Promi
 export const sftpDownloadToFd: (config: NativeHostConfig, remotePath: string, localFd: number) => Promise<number>;
 export const sftpUploadFromFd: (config: NativeHostConfig, localFd: number, remotePath: string) => Promise<number>;
 
+export interface LocalSysInfoResult {
+  ok: boolean;
+  sysname: string;
+  nodename: string;
+  release: string;
+  version: string;
+  machine: string;
+  uid: number;
+  fsTotalBytes: number;
+  fsFreeBytes: number;
+}
+
+export interface LocalNetInterface {
+  name: string;
+  family: string;
+  address: string;
+  netmask: string;
+  up: boolean;
+  running: boolean;
+  loopback: boolean;
+}
+
+export interface LocalDnsResult {
+  ok: boolean;
+  host: string;
+  canonicalName: string;
+  addresses: string[];
+  families: string[];
+  latencyMs: number;
+  error: string;
+}
+
+export interface LocalPingResult {
+  ok: boolean;
+  reachable: boolean;
+  usedProtocol: string;
+  resolvedIp: string;
+  port: number;
+  ttl: number;
+  latencyMs: number;
+  error: string;
+}
+
+export interface LocalPortScanEntry {
+  port: number;
+  status: string;
+  latencyMs: number;
+  banner: string;
+}
+
+export interface LocalPortScanResult {
+  ok: boolean;
+  host: string;
+  resolvedIp: string;
+  error: string;
+  results: LocalPortScanEntry[];
+}
+
+export interface LocalCertInfo {
+  ok: boolean;
+  error: string;
+  subject: string;
+  issuer: string;
+  serialHex: string;
+  notBefore: string;
+  notAfter: string;
+  daysRemaining: number;
+  isExpired: boolean;
+  sigAlg: string;
+  pubKeyInfo: string;
+  sha256Fingerprint: string;
+  sanList: string[];
+}
+
 export const removeKnownHost: (knownHostsPath: string, host: string, port: number) => boolean;
 export const clearKnownHosts: (knownHostsPath: string) => boolean;
+
+export const localSysInfo: (filesDir: string) => LocalSysInfoResult;
+export const localNetworkInterfaces: () => LocalNetInterface[];
+export const localDnsResolve: (host: string, family?: string) => Promise<LocalDnsResult>;
+export const localPingOnce: (host: string, port: number, timeoutMs: number, seq?: number) => Promise<LocalPingResult>;
+export const localScanPorts: (host: string, ports: number[], timeoutMs: number) => Promise<LocalPortScanResult>;
+export const localInspectX509Cert: (data: Uint8Array | ArrayBuffer, isPem?: boolean) => LocalCertInfo;

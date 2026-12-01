@@ -1,6 +1,7 @@
 import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { MockShellTransport } from '../services/MockShellTransport';
+import { PrefsHelper } from './PrefsHelper';
 
 const STORE_CONFIG: relationalStore.StoreConfig = {
   name: 'OpsPocket.db',
@@ -150,6 +151,7 @@ export class RdbHelper {
     await this.store.executeSql(SQL_CREATE_CHAT);
     await this.store.executeSql(SQL_CREATE_TOOL_HISTORY);
     await this.seedIfEmpty();
+    await this.ensureLocalTerminalSeeded();
   }
 
   private async ensureHostColumns(): Promise<void> {
@@ -183,6 +185,39 @@ export class RdbHelper {
     if (hostCount === 0 && snippetCount === 0 && chatCount === 0) {
       await this.insertSeedData();
     }
+  }
+
+  private async ensureLocalTerminalSeeded(): Promise<void> {
+    const prefs: PrefsHelper = PrefsHelper.getInstance();
+    const alreadySeeded: boolean = await prefs.getLocalTerminalSeeded();
+    if (alreadySeeded) {
+      return;
+    }
+    const store: relationalStore.RdbStore = this.getStore();
+    const rs: relationalStore.ResultSet = await store.querySql("SELECT COUNT(*) AS cnt FROM host_item WHERE mode = 'local'");
+    let localCount: number = 0;
+    try {
+      if (rs.goToNextRow()) {
+        localCount = rs.getLong(0);
+      }
+    } finally {
+      rs.close();
+    }
+    if (localCount === 0) {
+      await store.insert('host_item', {
+        'name': 'Local（本机网络与工具终端）',
+        'mode': 'local',
+        'host': 'localhost',
+        'port': 0,
+        'username': 'local',
+        'password': '',
+        'group_name': '本机终端',
+        'remark': '真实 ping / dns / tls / scan / curl / ifconfig 网络工具与沙箱文件系统（~/local_home）',
+        'is_pinned': 1,
+        'updated_at': Date.now()
+      });
+    }
+    await prefs.setLocalTerminalSeeded(true);
   }
 
   async resetToSeedData(): Promise<void> {
@@ -316,8 +351,9 @@ export class RdbHelper {
           skipped += 1;
           continue;
         }
-        const rawPort: number = typeof item.port === 'number' ? Math.floor(item.port) : 22;
-        const port: number = rawPort > 0 && rawPort <= 65535 ? rawPort : 22;
+        const mode: string = item.mode === 'local' ? 'local' : (item.mode === 'sandbox' ? 'sandbox' : 'ssh');
+        const rawPort: number = typeof item.port === 'number' ? Math.floor(item.port) : (mode === 'local' ? 0 : 22);
+        const port: number = mode === 'local' ? 0 : (rawPort > 0 && rawPort <= 65535 ? rawPort : 22);
         const dedupKey: string = `${name}|${hostAddr}|${port}`;
         if (existingHostKeys.has(dedupKey)) {
           skipped += 1;
@@ -325,7 +361,6 @@ export class RdbHelper {
         }
         existingHostKeys.add(dedupKey);
 
-        const mode: string = item.mode === 'sandbox' ? 'sandbox' : 'ssh';
         const authType: string = item.authType === 'key' ? 'key' : 'password';
         const rawPwd: string = typeof item.password === 'string' ? item.password : '';
         const password: string = rawPwd === '***MASKED***' ? '' : rawPwd;
@@ -333,10 +368,10 @@ export class RdbHelper {
         const privateKey: string = rawKey === '***PRIVATE_KEY_MASKED***' ? '' : rawKey;
         const username: string = typeof item.username === 'string' && item.username.trim() !== ''
           ? item.username.trim()
-          : 'root';
+          : (mode === 'local' ? 'local' : 'root');
         const groupName: string = typeof item.groupName === 'string' && item.groupName.trim() !== ''
           ? item.groupName.trim()
-          : (mode === 'sandbox' ? '仿真沙箱' : '云服务器');
+          : (mode === 'local' ? '本机终端' : (mode === 'sandbox' ? '仿真沙箱' : '云服务器'));
         const remark: string = typeof item.remark === 'string' ? item.remark : '';
         const isPinned: number = item.isPinned === true ? 1 : 0;
 
@@ -420,6 +455,18 @@ export class RdbHelper {
     const now: number = Date.now();
 
     const hosts: relationalStore.ValuesBucket[] = [
+      {
+        'name': 'Local（本机网络与工具终端）',
+        'mode': 'local',
+        'host': 'localhost',
+        'port': 0,
+        'username': 'local',
+        'password': '',
+        'group_name': '本机终端',
+        'remark': '真实 ping / dns / tls / scan / curl / ifconfig 网络工具与沙箱文件系统（~/local_home）',
+        'is_pinned': 1,
+        'updated_at': now + 10000
+      },
       {
         'name': 'sandbox-web-01（故障演练机）',
         'mode': 'sandbox',

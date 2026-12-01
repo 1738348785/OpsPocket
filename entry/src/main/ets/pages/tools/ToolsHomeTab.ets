@@ -1,6 +1,6 @@
 import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
-import { AppColors, CalcRouteParams, Routes } from '../../common/Constants';
+import { AppColors, CalcRouteParams, Routes, TerminalRouteParams } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, formatShortTime, padTwo, showToast } from '../../common/Utils';
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
@@ -145,6 +145,79 @@ export struct ToolsHomeTab {
             }
             .width('100%')
             .alignItems(VerticalAlign.Bottom)
+          }
+          .width('100%')
+          .padding(14)
+          .backgroundColor(this.palette().bgCard)
+          .borderRadius(14)
+          .shadow(getCardShadow(this.isDark))
+
+          // Local Network & Tools Terminal Hero Card
+          Column({ space: 8 }) {
+            Row({ space: 8 }) {
+              Text('LOCAL')
+                .fontSize(10)
+                .fontWeight(FontWeight.Bold)
+                .fontFamily('monospace')
+                .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+                .borderRadius(6)
+                .backgroundColor(this.palette().primaryLight)
+                .fontColor(AppColors.CYAN)
+              Text('本机网络与工具终端')
+                .fontSize(15)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.palette().textPrimary)
+                .layoutWeight(1)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text('真机沙箱')
+                .fontSize(10)
+                .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+                .borderRadius(6)
+                .backgroundColor(AppColors.BG_TERMINAL)
+                .fontColor(AppColors.TEXT_TERMINAL_GREEN)
+            }
+            .width('100%')
+
+            Text('无需外部服务器：支持 ping / tcping / dns / tls 证书 / scan / curl / ifconfig / netcheck 与 ~/local_home 文件管理')
+              .fontSize(11)
+              .lineHeight(17)
+              .fontColor(this.palette().textMuted)
+              .width('100%')
+
+            Row({ space: 8 }) {
+              Button('$_ 打开 Local 终端')
+                .layoutWeight(1)
+                .height(34)
+                .fontSize(12)
+                .backgroundColor(AppColors.BG_TERMINAL)
+                .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+                .onClick(() => {
+                  const routeParams: TerminalRouteParams = { hostMode: 'local' };
+                  router.pushUrl({
+                    url: Routes.TERMINAL,
+                    params: routeParams
+                  });
+                })
+              Button('一键网络体检')
+                .height(34)
+                .fontSize(12)
+                .padding({ left: 12, right: 12 })
+                .backgroundColor(this.palette().primaryLight)
+                .fontColor(this.palette().primary)
+                .onClick(() => {
+                  const routeParams: TerminalRouteParams = {
+                    hostMode: 'local',
+                    initialCommand: 'netcheck',
+                    autoExecute: true
+                  };
+                  router.pushUrl({
+                    url: Routes.TERMINAL,
+                    params: routeParams
+                  });
+                })
+            }
+            .width('100%')
           }
           .width('100%')
           .padding(14)

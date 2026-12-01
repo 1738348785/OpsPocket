@@ -31,7 +31,9 @@ export struct HostEditDialog {
     this.draftName = this.initialHost.name;
     this.draftMode = this.initialHost.mode;
     this.draftHost = this.initialHost.host;
-    this.draftPort = this.initialHost.port > 0 ? `${this.initialHost.port}` : '22';
+    this.draftPort = this.initialHost.mode === 'local'
+      ? '0'
+      : (this.initialHost.port > 0 ? `${this.initialHost.port}` : '22');
     this.draftUser = this.initialHost.username;
     this.draftAuthType = this.initialHost.authType;
     this.draftPass = this.initialHost.password;
@@ -52,35 +54,66 @@ export struct HostEditDialog {
           .fontWeight(FontWeight.Bold)
           .fontColor(this.palette().textPrimary)
 
-        Row({ space: 8 }) {
+        Row({ space: 6 }) {
           Button('SSH 远程')
             .layoutWeight(1)
             .height(34)
-            .fontSize(13)
+            .fontSize(12)
             .backgroundColor(this.draftMode === 'ssh' ? this.palette().primary : this.palette().bgInput)
             .fontColor(this.draftMode === 'ssh' ? Color.White : this.palette().textSecondary)
             .onClick(() => {
               this.draftMode = 'ssh';
-              if (this.draftGroup === '仿真沙箱') {
+              if (this.draftGroup === '仿真沙箱' || this.draftGroup === '本机终端') {
                 this.draftGroup = '云服务器';
               }
+              if (this.draftHost.trim() === 'localhost') {
+                this.draftHost = '';
+              }
+              if (this.draftPort.trim() === '0' || this.draftPort.trim() === '') {
+                this.draftPort = '22';
+              }
+              if (this.draftUser.trim() === 'local' || this.draftUser.trim() === '') {
+                this.draftUser = 'root';
+              }
             })
-          Button('本地沙箱')
+          Button('Local 本机')
             .layoutWeight(1)
             .height(34)
-            .fontSize(13)
+            .fontSize(12)
+            .backgroundColor(this.draftMode === 'local' ? this.palette().primary : this.palette().bgInput)
+            .fontColor(this.draftMode === 'local' ? Color.White : this.palette().textSecondary)
+            .onClick(() => {
+              this.draftMode = 'local';
+              this.draftGroup = '本机终端';
+              if (this.draftName.trim() === '') {
+                this.draftName = 'Local（本机网络与工具终端）';
+              }
+              this.draftHost = 'localhost';
+              this.draftPort = '0';
+              this.draftUser = 'local';
+            })
+          Button('仿真沙箱')
+            .layoutWeight(1)
+            .height(34)
+            .fontSize(12)
             .backgroundColor(this.draftMode === 'sandbox' ? this.palette().primary : this.palette().bgInput)
             .fontColor(this.draftMode === 'sandbox' ? Color.White : this.palette().textSecondary)
             .onClick(() => {
               this.draftMode = 'sandbox';
               this.draftGroup = '仿真沙箱';
-              if (this.draftHost.trim() === '') {
+              if (this.draftHost.trim() === '' || this.draftHost.trim() === 'localhost') {
                 this.draftHost = '127.0.0.1';
+              }
+              if (this.draftPort.trim() === '0' || this.draftPort.trim() === '') {
+                this.draftPort = '22';
+              }
+              if (this.draftUser.trim() === 'local' || this.draftUser.trim() === '') {
+                this.draftUser = 'ops';
               }
             })
         }
 
-        TextInput({ placeholder: '节点名称（如 aliyun-ecs）', text: this.draftName })
+        TextInput({ placeholder: this.draftMode === 'local' ? '节点名称（如 Local 本机终端）' : '节点名称（如 aliyun-ecs）', text: this.draftName })
           .height(40)
           .fontColor(this.palette().textPrimary)
           .placeholderColor(this.palette().textMuted)
@@ -89,36 +122,47 @@ export struct HostEditDialog {
             this.draftName = val;
           })
 
-        Row({ space: 8 }) {
-          TextInput({ placeholder: 'IP / 域名', text: this.draftHost })
-            .layoutWeight(3)
+        if (this.draftMode === 'local') {
+          Text('Local 模式直接运行在当前鸿蒙设备与沙箱目录（~/local_home）：支持真实 ping / dns / tls / scan / curl / ifconfig / netcheck 与真实沙箱文件操作。')
+            .width('100%')
+            .padding(10)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(this.palette().textSecondary)
+            .backgroundColor(this.palette().bgInput)
+            .borderRadius(8)
+        } else {
+          Row({ space: 8 }) {
+            TextInput({ placeholder: 'IP / 域名', text: this.draftHost })
+              .layoutWeight(3)
+              .height(40)
+              .fontColor(this.palette().textPrimary)
+              .placeholderColor(this.palette().textMuted)
+              .backgroundColor(this.palette().bgInput)
+              .onChange((val: string) => {
+                this.draftHost = val;
+              })
+            TextInput({ placeholder: '端口', text: this.draftPort })
+              .layoutWeight(1)
+              .height(40)
+              .type(InputType.Number)
+              .fontColor(this.palette().textPrimary)
+              .placeholderColor(this.palette().textMuted)
+              .backgroundColor(this.palette().bgInput)
+              .onChange((val: string) => {
+                this.draftPort = val;
+              })
+          }
+
+          TextInput({ placeholder: '用户名', text: this.draftUser })
             .height(40)
             .fontColor(this.palette().textPrimary)
             .placeholderColor(this.palette().textMuted)
             .backgroundColor(this.palette().bgInput)
             .onChange((val: string) => {
-              this.draftHost = val;
-            })
-          TextInput({ placeholder: '端口', text: this.draftPort })
-            .layoutWeight(1)
-            .height(40)
-            .type(InputType.Number)
-            .fontColor(this.palette().textPrimary)
-            .placeholderColor(this.palette().textMuted)
-            .backgroundColor(this.palette().bgInput)
-            .onChange((val: string) => {
-              this.draftPort = val;
+              this.draftUser = val;
             })
         }
-
-        TextInput({ placeholder: '用户名', text: this.draftUser })
-          .height(40)
-          .fontColor(this.palette().textPrimary)
-          .placeholderColor(this.palette().textMuted)
-          .backgroundColor(this.palette().bgInput)
-          .onChange((val: string) => {
-            this.draftUser = val;
-          })
 
         if (this.draftMode === 'ssh') {
           Row({ space: 8 }) {
@@ -175,11 +219,12 @@ export struct HostEditDialog {
           }
         }
 
-        Row({ space: 6 }) {
-          ForEach(['云服务器', '实验室', '仿真沙箱'], (grp: string) => {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(['本机终端', '云服务器', '实验室', '仿真沙箱'], (grp: string) => {
             Text(grp)
               .fontSize(12)
               .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+              .margin({ right: 6, bottom: 6 })
               .borderRadius(14)
               .backgroundColor(this.draftGroup === grp ? this.palette().primaryLight : this.palette().bgInput)
               .fontColor(this.draftGroup === grp ? this.palette().primary : this.palette().textSecondary)
@@ -290,30 +335,45 @@ export struct HostEditDialog {
             .fontColor(Color.White)
             .enabled(
               this.draftName.trim() !== '' &&
-                this.draftHost.trim() !== '' &&
-                (this.draftMode === 'sandbox' || this.draftAuthType === 'password' || this.draftPrivateKey.trim() !== '')
+                (this.draftMode === 'local' || this.draftHost.trim() !== '') &&
+                (this.draftMode !== 'ssh' || this.draftAuthType === 'password' || this.draftPrivateKey.trim() !== '')
             )
             .onClick(() => {
-              const rawPort: string = this.draftPort.trim();
+              let finalHost: string = this.draftHost.trim();
               let finalPort: number = 22;
-              if (rawPort !== '') {
-                const portNum: number = parseInt(rawPort, 10);
-                if (isNaN(portNum) || portNum < 1 || portNum > 65535 || !/^\d+$/.test(rawPort)) {
-                  showToast('端口号必须在 1 ~ 65535 之间');
-                  return;
+              let finalUser: string = this.draftUser.trim() === '' ? 'root' : this.draftUser.trim();
+              let finalAuthType: AuthType = this.draftAuthType;
+              let finalPass: string = this.draftPass;
+              let finalPrivateKey: string = this.draftPrivateKey.trim();
+
+              if (this.draftMode === 'local') {
+                finalHost = 'localhost';
+                finalPort = 0;
+                finalUser = 'local';
+                finalAuthType = 'password';
+                finalPass = '';
+                finalPrivateKey = '';
+              } else {
+                const rawPort: string = this.draftPort.trim();
+                if (rawPort !== '') {
+                  const portNum: number = parseInt(rawPort, 10);
+                  if (isNaN(portNum) || portNum < 1 || portNum > 65535 || !/^\d+$/.test(rawPort)) {
+                    showToast('端口号必须在 1 ~ 65535 之间');
+                    return;
+                  }
+                  finalPort = portNum;
                 }
-                finalPort = portNum;
               }
               const result: HostItem = {
                 id: this.initialHost.id,
                 name: this.draftName.trim(),
                 mode: this.draftMode,
-                host: this.draftHost.trim(),
+                host: finalHost,
                 port: finalPort,
-                username: this.draftUser.trim() === '' ? 'root' : this.draftUser.trim(),
-                authType: this.draftAuthType,
-                password: this.draftPass,
-                privateKey: this.draftPrivateKey.trim(),
+                username: finalUser,
+                authType: finalAuthType,
+                password: finalPass,
+                privateKey: finalPrivateKey,
                 groupName: this.draftGroup,
                 remark: this.draftRemark.trim(),
                 isPinned: this.initialHost.isPinned,

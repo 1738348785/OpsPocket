@@ -5,7 +5,7 @@ import { RdbHelper } from './RdbHelper';
 export class HostDao {
   private static readRow(rs: relationalStore.ResultSet): HostItem {
     const modeStr: string = rs.getString(rs.getColumnIndex('mode'));
-    const mode: HostMode = modeStr === 'sandbox' ? 'sandbox' : 'ssh';
+    const mode: HostMode = modeStr === 'local' ? 'local' : (modeStr === 'sandbox' ? 'sandbox' : 'ssh');
     const authIdx: number = rs.getColumnIndex('auth_type');
     const authStr: string = authIdx >= 0 ? rs.getString(authIdx) : 'password';
     const authType: AuthType = authStr === 'key' ? 'key' : 'password';

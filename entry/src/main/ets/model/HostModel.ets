@@ -1,4 +1,4 @@
-export type HostMode = 'sandbox' | 'ssh';
+export type HostMode = 'local' | 'sandbox' | 'ssh';
 export type AuthType = 'password' | 'key';
 
 export interface HostItem {

@@ -1,7 +1,7 @@
 import { router } from '@kit.ArkUI';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { isWideScreen } from '../../common/BreakpointSystem';
-import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
+import { AppColors, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { formatBytes, formatErrorMessage, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
@@ -9,6 +9,7 @@ import { PrefsHelper } from '../../database/PrefsHelper';
 import { HostItem, createDefaultHost } from '../../model/HostModel';
 import { RemoteFileItem, SftpActionResult, SftpReadResult } from '../../model/SftpModel';
 import { ITerminalTransport } from '../../services/ITerminalTransport';
+import { LocalShellTransport } from '../../services/LocalShellTransport';
 import { MockShellTransport } from '../../services/MockShellTransport';
 import { NativeSshTransport, SftpTransferResult } from '../../services/NativeSshTransport';
 import { SshTransportFactory } from '../../services/SshTransportFactory';
@@ -21,10 +22,6 @@ import {
   RenamePathDialog,
   TextFileEditDialog
 } from '../../components/dialogs/SftpDialogs';
-
-interface SftpParams {
-  hostId?: number;
-}
 
 interface BreadcrumbSegment {
   label: string;
@@ -66,13 +63,43 @@ struct SftpPage {
   async aboutToAppear(): Promise<void> {
     const rawParams: Object | undefined = router.getParams();
     let hostId: number = 0;
+    let hostModeParam: string = '';
     if (rawParams !== undefined) {
-      const p: SftpParams = rawParams as SftpParams;
+      const p: SftpRouteParams = rawParams as SftpRouteParams;
       if (p.hostId !== undefined) {
         hostId = p.hostId;
       }
+      if (p.hostMode !== undefined) {
+        hostModeParam = p.hostMode;
+      }
     }
     let found: HostItem | null = hostId > 0 ? await HostDao.getById(hostId) : null;
+    if (found === null && hostModeParam === 'local') {
+      const localList: HostItem[] = await HostDao.queryPage('本机终端', 0, 5);
+      for (let i = 0; i < localList.length; i++) {
+        if (localList[i].mode === 'local') {
+          found = localList[i];
+          break;
+        }
+      }
+      if (found === null) {
+        found = {
+          id: 0,
+          name: 'Local（本机网络与工具终端）',
+          mode: 'local',
+          host: 'localhost',
+          port: 0,
+          username: 'local',
+          authType: 'password',
+          password: '',
+          privateKey: '',
+          groupName: '本机终端',
+          remark: '',
+          isPinned: true,
+          updatedAt: Date.now()
+        };
+      }
+    }
     if (found === null) {
       const list: HostItem[] = await HostDao.queryPage('全部', 0, 1);
       if (list.length > 0) {
@@ -84,7 +111,12 @@ struct SftpPage {
     }
     const prefs: PrefsHelper = PrefsHelper.getInstance();
     const sshLive: boolean = await prefs.getSshLiveMode();
-    if (this.host.mode === 'ssh' && sshLive) {
+    if (this.host.mode === 'local') {
+      this.transport = new LocalShellTransport();
+      this.currentPath = '/';
+      this.isNativeMode = false;
+      this.transportDesc = 'Local 应用沙箱真实目录 (~/local_home)';
+    } else if (this.host.mode === 'ssh' && sshLive) {
       this.transport = await SshTransportFactory.createLiveSshTransport();
       this.currentPath = '/';
       this.isNativeMode = true;
@@ -97,6 +129,10 @@ struct SftpPage {
     }
     this.recomputeBreadcrumbs();
     await this.loadDirectory();
+  }
+
+  private canBinaryTransfer(): boolean {
+    return this.isNativeMode || this.host.mode === 'local';
   }
 
   async loadDirectory(): Promise<void> {
@@ -300,8 +336,8 @@ struct SftpPage {
   }
 
   private async uploadSelectedFile(): Promise<void> {
-    if (!this.isNativeMode) {
-      showToast('二进制上传目前支持「手机 Native 直连」SSH 主机');
+    if (!this.canBinaryTransfer()) {
+      showToast('文件导入仅支持 Native SSH 主机与 Local 本机沙箱');
       return;
     }
     if (this.transferStatus !== '') {
@@ -317,14 +353,21 @@ struct SftpPage {
       const uri: string = uris[0];
       const fileName: string = this.extractFileName(uri);
       const remoteTarget: string = this.currentPath === '/' ? `/${fileName}` : `${this.currentPath}/${fileName}`;
-      this.transferStatus = `正在上传 ${fileName} -> ${remoteTarget}...`;
+      this.transferStatus = `正在导入 ${fileName} -> ${remoteTarget}...`;
       opened = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
-      const res: SftpTransferResult = await NativeSshTransport.uploadFromFd(this.host, opened.fd, remoteTarget);
-      if (res.ok) {
-        showToast(`上传成功：${fileName} (${formatBytes(res.bytes)})`);
+      if (this.host.mode === 'local') {
+        const localTransport: LocalShellTransport = this.transport as LocalShellTransport;
+        const bytes: number = localTransport.importFromFd(opened.fd, remoteTarget);
+        showToast(`导入成功：${fileName} (${formatBytes(bytes)})`);
         await this.loadDirectory();
       } else {
-        showToast(res.error);
+        const res: SftpTransferResult = await NativeSshTransport.uploadFromFd(this.host, opened.fd, remoteTarget);
+        if (res.ok) {
+          showToast(`上传成功：${fileName} (${formatBytes(res.bytes)})`);
+          await this.loadDirectory();
+        } else {
+          showToast(res.error);
+        }
       }
     } catch (err) {
       showToast(`上传失败：${formatErrorMessage(err, '无法打开所选文件')}`);
@@ -341,8 +384,8 @@ struct SftpPage {
   }
 
   private async downloadRemoteFile(item: RemoteFileItem): Promise<void> {
-    if (!this.isNativeMode) {
-      showToast('二进制下载目前支持「手机 Native 直连」SSH 主机');
+    if (!this.canBinaryTransfer()) {
+      showToast('文件导出仅支持 Native SSH 主机与 Local 本机沙箱');
       return;
     }
     if (this.transferStatus !== '') {
@@ -356,13 +399,19 @@ struct SftpPage {
         return;
       }
       const saveUri: string = uris[0];
-      this.transferStatus = `正在下载 ${item.name} (${formatBytes(item.size)})...`;
+      this.transferStatus = `正在导出 ${item.name} (${formatBytes(item.size)})...`;
       opened = fileIo.openSync(saveUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-      const res: SftpTransferResult = await NativeSshTransport.downloadToFd(this.host, item.path, opened.fd);
-      if (res.ok) {
-        showToast(`下载完成：${item.name} (${formatBytes(res.bytes)})`);
+      if (this.host.mode === 'local') {
+        const localTransport: LocalShellTransport = this.transport as LocalShellTransport;
+        const bytes: number = localTransport.exportToFd(item.path, opened.fd);
+        showToast(`导出完成：${item.name} (${formatBytes(bytes)})`);
       } else {
-        showToast(res.error);
+        const res: SftpTransferResult = await NativeSshTransport.downloadToFd(this.host, item.path, opened.fd);
+        if (res.ok) {
+          showToast(`下载完成：${item.name} (${formatBytes(res.bytes)})`);
+        } else {
+          showToast(res.error);
+        }
       }
     } catch (err) {
       showToast(`下载失败：${formatErrorMessage(err, '无法保存文件')}`);
@@ -455,7 +504,7 @@ struct SftpPage {
           })
 
         Column({ space: 1 }) {
-          Text(`SFTP · ${this.host.name}`)
+          Text(this.host.mode === 'local' ? `本地目录 · ${this.host.name}` : `SFTP · ${this.host.name}`)
             .fontSize(15)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.palette().textPrimary)
@@ -550,8 +599,8 @@ struct SftpPage {
           .align(Alignment.Start)
           .layoutWeight(1)
 
-          if (this.isNativeMode) {
-            Button('上传')
+          if (this.canBinaryTransfer()) {
+            Button(this.host.mode === 'local' ? '导入' : '上传')
               .height(32)
               .fontSize(11)
               .padding({ left: 10, right: 10 })
@@ -672,8 +721,8 @@ struct SftpPage {
                           this.openFile(item);
                         })
 
-                      if (!item.isDir && this.isNativeMode) {
-                        Button('下载')
+                      if (!item.isDir && this.canBinaryTransfer()) {
+                        Button(this.host.mode === 'local' ? '导出' : '下载')
                           .height(30)
                           .fontSize(11)
                           .padding({ left: 9, right: 9 })
@@ -695,15 +744,17 @@ struct SftpPage {
                           this.openRenameDialog(item);
                         })
 
-                      Button('权限')
-                        .height(30)
-                        .fontSize(11)
-                        .padding({ left: 9, right: 9 })
-                        .backgroundColor(this.palette().bgInput)
-                        .fontColor(this.palette().textPrimary)
-                        .onClick(() => {
-                          this.openChmodDialog(item);
-                        })
+                      if (this.host.mode !== 'local') {
+                        Button('权限')
+                          .height(30)
+                          .fontSize(11)
+                          .padding({ left: 9, right: 9 })
+                          .backgroundColor(this.palette().bgInput)
+                          .fontColor(this.palette().textPrimary)
+                          .onClick(() => {
+                            this.openChmodDialog(item);
+                          })
+                      }
 
                       Button('删除')
                         .height(30)

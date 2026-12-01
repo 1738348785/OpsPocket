@@ -1,6 +1,6 @@
 # OpsPocket — 鸿蒙原生 AI 运维终端与开发者工具箱
 
-> 一款基于 HarmonyOS Stage 模型（ArkTS / ArkUI + Native C++ NAPI）构建的移动运维与开发效率应用：集 **端侧直连 SSH2/SFTP（`libssh2` + `OpenSSL 3.5`）、离线 `xterm.js` 真实交互终端、仿真故障演练沙箱、AI Ops Agent（Function Calling + 高危命令拦截）、原生 TCP/HTTP 探针与触控运维计算器** 于一体，无需任何外部网关或宿主机代理。
+> 一款基于 HarmonyOS Stage 模型（ArkTS / ArkUI + Native C++ NAPI）构建的移动运维与开发效率应用：集 **端侧直连 SSH2/SFTP（`libssh2` + `OpenSSL 3.5`）、离线 `xterm.js` 真实交互终端、真·Local 本机网络诊断与沙箱工具终端、仿真故障演练沙箱、AI Ops Agent（Function Calling + 高危命令拦截）、原生 TCP/HTTP 探针与触控运维计算器** 于一体，无需任何外部网关或宿主机代理。
 
 ## 核心亮点
 
@@ -8,6 +8,7 @@
    - **纯端侧直连，零外部依赖**：通过 HarmonyOS NDK 编译集成 `libssh2` + `OpenSSL 3.5` + `zlib`（同时支持真机 `arm64-v8a` 与模拟器 `x86_64`），直接连接目标 Linux 服务器 `22` 端口；支持密码、`keyboard-interactive` 与 **Ed25519 / RSA / ECDSA** 私钥（含 Passphrase）认证，原生支持 `Curve25519`、`AES-GCM` 与 `ChaCha20-Poly1305`。
    - **离线 `xterm.js` 终端渲染**：内置离线 `xterm.js`（v5.5.0）与 `addon-fit`，支持完整 ANSI 色彩、`vim` / `htop` / `top` 全屏交互、`ResizeObserver` 动态同步 PTY 窗口尺寸、快捷控制键透传（`Esc`、`Tab`、`^C`、`^D`、`^L`、四向键）及 `KeyboardAvoidMode.RESIZE` 软键盘避让。
    - **TOFU 主机指纹安全校验**：首次连接记录服务器公钥 SHA-256 指纹至应用私有沙箱 `opspocket_known_hosts`，指纹变更时自动阻断连接，并支持在「SSH 安全与连接设置」或主机弹窗内清理指纹。
+   - **Local 本机网络与工具终端（`LocalShellTransport`）**：运行在鸿蒙应用私有工作区 `~/local_home`（真实 `fileIo` 存储 + 目录导入/导出），原生支持流式 `ping` / `tcping`（支持 `^C` 中断）、`dns` / `dig` / `nslookup`、`scan` / `nc` 端口扫描、`tls` / `ssl`（OpenSSL X.509 证书指纹/有效期/SAN 解析）、`curl` / `http`、`ifconfig` / `netstat`、`netcheck` 一键网络体检、`sysinfo`、`hosts` / `probe`、`cidr` / `chmod` / `cron` / `hash` / `base64` 以及 `ls` / `cat` / `grep` / `wc` / `sort` / `uniq`、`|` 管道与 `>`/`>>` 重定向。
    - **本地仿真沙箱（双故障演练场景）**：`sandbox-web-01` 预置 Nginx 502 与根分区占用 98%（`/var/log/huge-access.log`）场景；`sandbox-gpu-02` 预置 CUDA 显存满载（`nvidia-smi` PID `4096`）与容器 `ops-trainer` `OOMKilled` 场景。
 2. **SFTP 远程文件管理与双向传输**
    - 可点击面包屑导航、文件名实时过滤、按名称/大小/时间排序、新建文件/目录、改名（`rename`）、权限修改（`chmod`）、递归删除、在线文本编辑（≤ 512KB）以及基于 `DocumentViewPicker` 的 **二进制流式上传/下载**，支持一键发送文件内容给 AI 诊断。

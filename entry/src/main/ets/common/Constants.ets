@@ -43,7 +43,9 @@ export class ProjectMeta {
 
 export interface TerminalRouteParams {
   hostId?: number;
+  hostMode?: 'local' | 'sandbox' | 'ssh';
   initialCommand?: string;
+  autoExecute?: boolean;
   diagnoseFilePath?: string;
   diagnoseContent?: string;
 }
@@ -64,6 +66,7 @@ export const CARD_SHADOW: CardShadowOptions = {
 
 export interface SftpRouteParams {
   hostId?: number;
+  hostMode?: 'local' | 'sandbox' | 'ssh';
 }
 
 export interface SnippetRouteParams {
@@ -80,7 +83,7 @@ export interface CalcRouteParams {
   tab?: number;
 }
 
-export const HOST_GROUPS: string[] = ['全部', '仿真沙箱', '云服务器', '实验室'];
+export const HOST_GROUPS: string[] = ['全部', '本机终端', '仿真沙箱', '云服务器', '实验室'];
 export const SNIPPET_CATEGORIES: string[] = ['全部', 'Linux', 'Docker', 'Git', 'Nginx', 'ArkTS'];
 export const QUICK_COMMANDS: string[] = [
   'ls -la',
@@ -92,6 +95,18 @@ export const QUICK_COMMANDS: string[] = [
   'systemctl status nginx',
   'cat /var/log/nginx/error.log',
   'uname -a',
+  'clear'
+];
+export const LOCAL_QUICK_COMMANDS: string[] = [
+  'netcheck',
+  'ping 223.5.5.5',
+  'dns github.com',
+  'tls github.com:443',
+  'curl -I https://example.com',
+  'scan 127.0.0.1 22,80,443,8080',
+  'ifconfig',
+  'sysinfo',
+  'ls -la',
   'clear'
 ];
 

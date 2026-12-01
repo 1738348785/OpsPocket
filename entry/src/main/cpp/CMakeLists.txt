@@ -15,6 +15,10 @@ set(OPENSSL_ROOT_DIR "${OPENSSL_PREBUILT_ROOT}" CACHE PATH "" FORCE)
 set(OPENSSL_USE_STATIC_LIBS TRUE CACHE BOOL "" FORCE)
 set(OPENSSL_INCLUDE_DIR "${OPENSSL_PREBUILT_ROOT}/include" CACHE PATH "" FORCE)
 set(OPENSSL_CRYPTO_LIBRARY "${OPENSSL_PREBUILT_ROOT}/lib/libcrypto.a" CACHE FILEPATH "" FORCE)
+# Prevent host pkg-config (e.g. Strawberry Perl on Windows) from polluting OHOS cross-compile
+set(PKG_CONFIG_EXECUTABLE "${CMAKE_CURRENT_BINARY_DIR}/_disabled_pkg_config" CACHE FILEPATH "" FORCE)
+set(ENV{PKG_CONFIG_LIBDIR} "${CMAKE_CURRENT_BINARY_DIR}/_empty_pkgconfig")
+set(ENV{PKG_CONFIG_PATH} "")
 list(APPEND CMAKE_FIND_ROOT_PATH "${OPENSSL_PREBUILT_ROOT}")
 find_package(OpenSSL REQUIRED)
 
@@ -30,6 +34,7 @@ add_subdirectory(third_party/libssh2)
 
 add_library(opspocket_ssh SHARED
     ssh_native.cpp
+    local_tools_native.cpp
 )
 
 target_include_directories(opspocket_ssh PRIVATE

@@ -69,12 +69,13 @@ struct GlobalSearchPage {
       if (scopeSnapshot === '全部' || scopeSnapshot === '主机') {
         const hosts: HostItem[] = kw === '' ? await HostDao.queryPage('全部', 0, 10) : await HostDao.search(kw);
         for (let i = 0; i < hosts.length; i++) {
+          const isLocalHost: boolean = hosts[i].mode === 'local';
           list.push({
             id: hosts[i].id,
-            kindLabel: hosts[i].mode === 'sandbox' ? '沙箱主机' : 'SSH主机',
+            kindLabel: isLocalHost ? 'Local本机' : (hosts[i].mode === 'sandbox' ? '沙箱主机' : 'SSH主机'),
             scope: 'host',
             title: hosts[i].name,
-            subtitle: `${hosts[i].username}@${hosts[i].host}:${hosts[i].port}`,
+            subtitle: isLocalHost ? 'local@localhost · 本机网络与工具终端' : `${hosts[i].username}@${hosts[i].host}:${hosts[i].port}`,
             targetId: hosts[i].id
           });
         }
