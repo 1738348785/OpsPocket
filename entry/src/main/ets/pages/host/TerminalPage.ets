@@ -1,4 +1,5 @@
 import { router } from '@kit.ArkUI';
+import { webview } from '@kit.ArkWeb';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, QUICK_COMMANDS, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { StreamChunkResult, TerminalLine, appendAnsiStreamChunk } from '../../common/AnsiParser';
@@ -11,8 +12,26 @@ import { HostItem, createDefaultHost } from '../../model/HostModel';
 import { AgentReply, AgentService } from '../../services/AgentService';
 import { ITerminalTransport } from '../../services/ITerminalTransport';
 import { MockShellTransport } from '../../services/MockShellTransport';
-import { WsSshTransport } from '../../services/WsSshTransport';
+import { SshTransportFactory } from '../../services/SshTransportFactory';
 import { DangerCommandDialog } from '../../components/dialogs/CommonDialogs';
+
+class TerminalJsBridge {
+  private inputHandler: (data: string) => void;
+  private resizeHandler: (cols: number, rows: number) => void;
+
+  constructor(inputHandler: (data: string) => void, resizeHandler: (cols: number, rows: number) => void) {
+    this.inputHandler = inputHandler;
+    this.resizeHandler = resizeHandler;
+  }
+
+  onTerminalInput(data: string): void {
+    this.inputHandler(data);
+  }
+
+  onTerminalResize(cols: number, rows: number): void {
+    this.resizeHandler(cols, rows);
+  }
+}
 
 @Entry
 @Component
@@ -20,8 +39,6 @@ struct TerminalPage {
   @StorageProp('currentBreakpoint') @Watch('onBreakpointChanged') currentBreakpoint: string = 'sm';
   @StorageProp('darkMode') isDark: boolean = false;
   @State host: HostItem = createDefaultHost();
-  @State lines: TerminalLine[] = [];
-  @State pendingLine: TerminalLine | null = null;
   @State cmdInput: string = '';
   @State statusLabel: string = '正在连接...';
   @State isConnected: boolean = false;
@@ -33,21 +50,41 @@ struct TerminalPage {
   @State aiAnswer: string = '';
   @State aiCommand: string = '';
   @State pendingDangerCmd: string = '';
+  @State termCols: number = 80;
+  @State termRows: number = 24;
 
   private cmdHistory: string[] = [];
   private historyCursor: number = -1;
   private nextLineId: number = 1;
+  private recentContextLines: TerminalLine[] = [];
+  private pendingLine: TerminalLine | null = null;
+  private sandboxLineBuf: string = '';
   private transport: ITerminalTransport = new MockShellTransport();
-  private scroller: Scroller = new Scroller();
+  private webController: webview.WebviewController = new webview.WebviewController();
+  private webReady: boolean = false;
+  private pendingWebChunks: string[] = [];
+  private jsBridge: TerminalJsBridge = new TerminalJsBridge(
+    (data: string) => {
+      this.handleTerminalInputFromWeb(data);
+    },
+    (cols: number, rows: number) => {
+      this.termCols = cols;
+      this.termRows = rows;
+      if (this.isConnected) {
+        this.transport.resize(cols, rows);
+      }
+    }
+  );
   private dangerDialog: CustomDialogController | null = null;
-  private scrollTimer: number = -1;
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
   }
 
   onBreakpointChanged(): void {
-    if (this.isConnected) {
+    if (this.webReady) {
+      this.runWebJs('window.opsTerminal && window.opsTerminal.fit()');
+    } else if (this.isConnected) {
       const cols: number = isWideScreen(this.currentBreakpoint) ? 96 : 48;
       this.transport.resize(cols, 32);
     }
@@ -115,46 +152,127 @@ struct TerminalPage {
   }
 
   aboutToDisappear(): void {
-    if (this.scrollTimer !== -1) {
-      clearTimeout(this.scrollTimer);
-      this.scrollTimer = -1;
+    this.webReady = false;
+    this.pendingWebChunks = [];
+    try {
+      this.webController.deleteJavaScriptRegister('opsBridge');
+    } catch (_err) {
+      // Ignore if controller wasn't attached
     }
     this.transport.disconnect();
   }
 
+  private runWebJs(script: string): void {
+    if (!this.webReady) {
+      return;
+    }
+    try {
+      this.webController.runJavaScript(script).catch(() => {});
+    } catch (_err) {
+      // Ignore WebView JS evaluation errors during teardown
+    }
+  }
+
+  private flushWebTerminalInit(): void {
+    const convertEol: boolean = this.transport.shouldEchoCommand();
+    this.runWebJs(`window.opsTerminal && window.opsTerminal.setFontSize(${this.fontSize}); window.opsTerminal && window.opsTerminal.setConvertEol(${convertEol ? 'true' : 'false'}); window.opsTerminal && window.opsTerminal.fit();`);
+    if (this.pendingWebChunks.length > 0) {
+      const merged: string = this.pendingWebChunks.join('');
+      this.pendingWebChunks = [];
+      this.runWebJs(`window.opsTerminal && window.opsTerminal.write(${JSON.stringify(merged)})`);
+    }
+  }
+
   private appendOutput(text: string): void {
+    if (text === '') {
+      return;
+    }
     const res: StreamChunkResult = appendAnsiStreamChunk(text, this.pendingLine, this.nextLineId);
     this.nextLineId = res.nextId;
     this.pendingLine = res.pendingLine;
-
     if (res.completedLines.length > 0) {
-      const combined: TerminalLine[] = this.lines.concat(res.completedLines);
-      this.lines = combined.length > 240 ? combined.slice(combined.length - 240) : combined;
+      const combined: TerminalLine[] = this.recentContextLines.concat(res.completedLines);
+      this.recentContextLines = combined.length > 60 ? combined.slice(combined.length - 60) : combined;
     }
-    if (this.scrollTimer === -1) {
-      this.scrollTimer = setTimeout(() => {
-        this.scrollTimer = -1;
-        this.scroller.scrollEdge(Edge.Bottom);
-      }, 40);
+
+    if (this.webReady) {
+      this.runWebJs(`window.opsTerminal && window.opsTerminal.write(${JSON.stringify(text)})`);
+    } else {
+      this.pendingWebChunks.push(text);
+    }
+  }
+
+  private handleTerminalInputFromWeb(data: string): void {
+    if (!this.transport.shouldEchoCommand()) {
+      this.transport.sendRaw(data);
+      return;
+    }
+    // Line-buffered editing when interacting directly inside xterm during Sandbox mode
+    for (let i = 0; i < data.length; i++) {
+      const ch: string = data.charAt(i);
+      if (ch === '\r' || ch === '\n') {
+        const line: string = this.sandboxLineBuf.trim();
+        this.sandboxLineBuf = '';
+        this.appendOutput('\r\n');
+        if (line !== '') {
+          this.executeCommand(line, false);
+        }
+      } else if (ch === '\x7f' || ch === '\b') {
+        if (this.sandboxLineBuf.length > 0) {
+          this.sandboxLineBuf = this.sandboxLineBuf.substring(0, this.sandboxLineBuf.length - 1);
+          this.appendOutput('\b \b');
+        }
+      } else if (ch === '\x03') {
+        this.sandboxLineBuf = '';
+        this.transport.sendRaw('\x03');
+      } else if (ch >= ' ') {
+        this.sandboxLineBuf += ch;
+        this.appendOutput(ch);
+      }
+    }
+  }
+
+  private clearTerminalScreen(): void {
+    this.recentContextLines = [];
+    this.pendingLine = null;
+    this.pendingWebChunks = [];
+    if (this.webReady) {
+      this.runWebJs('window.opsTerminal && window.opsTerminal.clear()');
+    }
+  }
+
+  private sendBytesToTerminal(bytes: string): void {
+    if (!this.transport.shouldEchoCommand()) {
+      this.transport.sendRaw(bytes);
+    } else if (bytes === '\x03') {
+      this.transport.sendRaw('\x03');
+    } else {
+      showToast('按键透传仅在真实 SSH 终端模式生效');
     }
   }
 
   private async connectHost(forceSandbox: boolean = false): Promise<void> {
     await this.transport.disconnect();
     this.pendingLine = null;
+    this.sandboxLineBuf = '';
     this.lastConnectError = '';
-    const sshLive: boolean = await PrefsHelper.getInstance().getSshLiveMode();
-    if (!forceSandbox && this.host.mode === 'ssh' && sshLive) {
-      this.transport = new WsSshTransport();
-    } else {
-      this.transport = new MockShellTransport();
-      if (forceSandbox) {
-        this.appendOutput('[演练切换] 已以本地仿真沙箱接管当前会话（不影响原有 SSH 凭据）。\n');
-      } else if (this.host.mode === 'ssh') {
-        this.appendOutput('[提示] 当前处于离线沙箱模式，如需真实 SSH 请在「我的」打开真实 SSH 联机并启动 ssh-bridge。\n');
-      }
+
+    const prefs: PrefsHelper = PrefsHelper.getInstance();
+    const sshLive: boolean = await prefs.getSshLiveMode();
+    this.transport = await SshTransportFactory.createTransport(this.host, forceSandbox);
+
+    if (this.webReady) {
+      const convertEol: boolean = this.transport.shouldEchoCommand();
+      this.runWebJs(`window.opsTerminal && window.opsTerminal.setConvertEol(${convertEol ? 'true' : 'false'})`);
     }
 
+    if (forceSandbox) {
+      this.appendOutput('[演练切换] 已以本地仿真沙箱接管当前会话（不影响原有 SSH 凭据）。\n');
+    } else if (this.host.mode === 'ssh' && !sshLive) {
+      this.appendOutput('[提示] 当前已关闭「真实 SSH 连接模式」，如需直连请在「我的」或「SSH 引擎」中开启。\n');
+    }
+
+    await this.transport.resize(this.termCols, this.termRows);
     await this.transport.connect(this.host, {
       onOutput: (text: string) => {
         this.appendOutput(text);
@@ -164,8 +282,7 @@ struct TerminalPage {
         this.statusLabel = forceSandbox && connected ? '本地沙箱演练中' : label;
         if (connected) {
           this.lastConnectError = '';
-          const cols: number = isWideScreen(this.currentBreakpoint) ? 96 : 48;
-          this.transport.resize(cols, 32);
+          this.transport.resize(this.termCols, this.termRows);
         }
       },
       onError: (msg: string) => {
@@ -176,14 +293,13 @@ struct TerminalPage {
     });
   }
 
-  private executeCommand(rawCmd: string): void {
+  private executeCommand(rawCmd: string, echoPrompt: boolean = true): void {
     const cmd: string = rawCmd.trim();
     if (cmd === '') {
       return;
     }
-    if (cmd === 'clear') {
-      this.lines = [];
-      this.pendingLine = null;
+    if (cmd === 'clear' && this.transport.shouldEchoCommand()) {
+      this.clearTerminalScreen();
       this.cmdInput = '';
       return;
     }
@@ -201,7 +317,7 @@ struct TerminalPage {
           commandText: cmd,
           reason: dangerReason,
           onConfirmExecute: () => {
-            this.forceRunCommand(this.pendingDangerCmd);
+            this.forceRunCommand(this.pendingDangerCmd, echoPrompt);
           }
         }),
         autoCancel: true
@@ -209,11 +325,11 @@ struct TerminalPage {
       this.dangerDialog.open();
       return;
     }
-    this.forceRunCommand(cmd);
+    this.forceRunCommand(cmd, echoPrompt);
   }
 
-  private forceRunCommand(cmd: string): void {
-    if (this.transport.shouldEchoCommand()) {
+  private forceRunCommand(cmd: string, echoPrompt: boolean = true): void {
+    if (echoPrompt && this.transport.shouldEchoCommand()) {
       this.appendOutput(`${this.host.username}@${this.host.name}:${this.transport.getCwd()}$ ${cmd}\n`);
     }
     this.cmdInput = '';
@@ -246,21 +362,25 @@ struct TerminalPage {
     }
   }
 
+  private getRecentPlainOutput(limit: number): string {
+    const recentLines: string[] = [];
+    const tail: TerminalLine[] = this.recentContextLines.slice(-limit);
+    for (let i = 0; i < tail.length; i++) {
+      recentLines.push(tail[i].text);
+    }
+    if (this.pendingLine !== null && this.pendingLine.text !== '') {
+      recentLines.push(this.pendingLine.text);
+    }
+    return recentLines.join('\n');
+  }
+
   private async runAiCopilot(customPrompt: string, extraContext: string = ''): Promise<void> {
     if (this.aiThinking) {
       return;
     }
     this.aiThinking = true;
     this.showCopilot = true;
-    const recentLines: string[] = [];
-    const tail: TerminalLine[] = this.lines.slice(-25);
-    for (let i = 0; i < tail.length; i++) {
-      recentLines.push(tail[i].text);
-    }
-    if (this.pendingLine !== null) {
-      recentLines.push(this.pendingLine.text);
-    }
-    const rawCtx: string = extraContext !== '' ? extraContext : recentLines.join('\n');
+    const rawCtx: string = extraContext !== '' ? extraContext : this.getRecentPlainOutput(25);
     const maxCtxChars: number = 8000;
     const ctxText: string = rawCtx.length > maxCtxChars
       ? `[日志过长，已自动截取末尾 ${maxCtxChars} 字符]\n${rawCtx.slice(-maxCtxChars)}`
@@ -299,6 +419,8 @@ struct TerminalPage {
           Text(`${this.isConnected ? '● ' : '○ '}${this.statusLabel}`)
             .fontSize(11)
             .fontColor(this.isConnected ? AppColors.TEXT_TERMINAL_GREEN : AppColors.WARNING)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -410,35 +532,23 @@ struct TerminalPage {
   @Builder
   TerminalCorePane() {
     Column() {
-      Scroll(this.scroller) {
-        Column({ space: 3 }) {
-          ForEach(this.lines, (line: TerminalLine) => {
-            Text(line.text)
-              .width('100%')
-              .fontSize(this.fontSize)
-              .fontFamily('monospace')
-              .fontColor(line.color)
-              .textAlign(TextAlign.Start)
-              .copyOption(CopyOptions.LocalDevice)
-          }, (line: TerminalLine) => `${line.id}`)
-
-          if (this.pendingLine !== null && this.pendingLine.text !== '') {
-            Text(this.pendingLine.text)
-              .width('100%')
-              .fontSize(this.fontSize)
-              .fontFamily('monospace')
-              .fontColor(this.pendingLine.color)
-              .textAlign(TextAlign.Start)
-              .copyOption(CopyOptions.LocalDevice)
-          }
-        }
+      Web({ src: $rawfile('terminal/index.html'), controller: this.webController })
+        .layoutWeight(1)
         .width('100%')
-        .padding(12)
-        .alignItems(HorizontalAlign.Start)
-      }
-      .layoutWeight(1)
-      .backgroundColor(AppColors.BG_TERMINAL)
-      .align(Alignment.TopStart)
+        .backgroundColor(AppColors.BG_TERMINAL)
+        .javaScriptAccess(true)
+        .domStorageAccess(true)
+        .fileAccess(true)
+        .javaScriptProxy({
+          object: this.jsBridge,
+          name: 'opsBridge',
+          methodList: ['onTerminalInput', 'onTerminalResize'],
+          controller: this.webController
+        })
+        .onPageEnd(() => {
+          this.webReady = true;
+          this.flushWebTerminalInit();
+        })
 
       Scroll() {
         Row({ space: 6 }) {
@@ -465,40 +575,67 @@ struct TerminalPage {
 
       Scroll() {
         Row({ space: 6 }) {
-          TerminalKeyChip({ label: '^C', onTap: () => { this.transport.sendRaw('\x03'); } })
+          TerminalKeyChip({ label: 'Esc', onTap: () => { this.sendBytesToTerminal('\x1b'); } })
           TerminalKeyChip({
-            label: 'Tab补全',
+            label: 'Tab',
             onTap: async () => {
-              const completed: string = await this.transport.autocomplete(this.cmdInput);
-              if (completed !== '' && completed !== this.cmdInput) {
-                this.cmdInput = completed;
+              if (!this.transport.shouldEchoCommand()) {
+                this.sendBytesToTerminal('\t');
+              } else {
+                const completed: string = await this.transport.autocomplete(this.cmdInput);
+                if (completed !== '' && completed !== this.cmdInput) {
+                  this.cmdInput = completed;
+                }
               }
             }
           })
-          TerminalKeyChip({ label: '↑', onTap: () => { this.stepHistory(-1); } })
-          TerminalKeyChip({ label: '↓', onTap: () => { this.stepHistory(1); } })
+          TerminalKeyChip({ label: '^C', onTap: () => { this.sendBytesToTerminal('\x03'); } })
+          TerminalKeyChip({ label: '^D', onTap: () => { this.sendBytesToTerminal('\x04'); } })
+          TerminalKeyChip({
+            label: '^L',
+            onTap: () => {
+              if (!this.transport.shouldEchoCommand()) {
+                this.sendBytesToTerminal('\x0c');
+              } else {
+                this.clearTerminalScreen();
+              }
+            }
+          })
+          TerminalKeyChip({
+            label: '↑',
+            onTap: () => {
+              if (!this.transport.shouldEchoCommand()) {
+                this.sendBytesToTerminal('\x1b[A');
+              } else {
+                this.stepHistory(-1);
+              }
+            }
+          })
+          TerminalKeyChip({
+            label: '↓',
+            onTap: () => {
+              if (!this.transport.shouldEchoCommand()) {
+                this.sendBytesToTerminal('\x1b[B');
+              } else {
+                this.stepHistory(1);
+              }
+            }
+          })
+          TerminalKeyChip({ label: '←', onTap: () => { this.sendBytesToTerminal('\x1b[D'); } })
+          TerminalKeyChip({ label: '→', onTap: () => { this.sendBytesToTerminal('\x1b[C'); } })
           TerminalKeyChip({ label: '|', onTap: () => { this.cmdInput = `${this.cmdInput} | `; } })
           TerminalKeyChip({ label: '&&', onTap: () => { this.cmdInput = `${this.cmdInput} && `; } })
           TerminalKeyChip({ label: 'sudo ', onTap: () => { this.cmdInput = `${this.cmdInput}sudo `; } })
           TerminalKeyChip({
             label: '复制输出',
             onTap: () => {
-              const tail: TerminalLine[] = this.lines.slice(-15);
-              const textArr: string[] = [];
-              for (let i = 0; i < tail.length; i++) {
-                textArr.push(tail[i].text);
-              }
-              if (this.pendingLine !== null) {
-                textArr.push(this.pendingLine.text);
-              }
-              copyToClipboard(textArr.join('\n'), '已复制最近 15 行终端输出');
+              copyToClipboard(this.getRecentPlainOutput(20), '已复制最近 20 行终端输出');
             }
           })
           TerminalKeyChip({
             label: '清屏',
             onTap: () => {
-              this.lines = [];
-              this.pendingLine = null;
+              this.clearTerminalScreen();
             }
           })
         }
@@ -520,7 +657,7 @@ struct TerminalPage {
             this.showCopilot = !this.showCopilot;
           })
 
-        TextInput({ placeholder: '输入 Linux 命令...', text: this.cmdInput })
+        TextInput({ placeholder: '输入命令（支持直接在终端内敲击或此处安全校验发送）', text: this.cmdInput })
           .layoutWeight(1)
           .height(38)
           .fontSize(13)

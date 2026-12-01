@@ -9,7 +9,7 @@ import { HostItem, createDefaultHost } from '../../model/HostModel';
 import { RemoteFileItem, SftpActionResult, SftpReadResult } from '../../model/SftpModel';
 import { ITerminalTransport } from '../../services/ITerminalTransport';
 import { MockShellTransport } from '../../services/MockShellTransport';
-import { WsSshTransport } from '../../services/WsSshTransport';
+import { SshTransportFactory } from '../../services/SshTransportFactory';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
 import { ConfirmActionDialog } from '../../components/dialogs/CommonDialogs';
 import {
@@ -79,7 +79,7 @@ struct SftpPage {
     }
     const sshLive: boolean = await PrefsHelper.getInstance().getSshLiveMode();
     if (this.host.mode === 'ssh' && sshLive) {
-      this.transport = new WsSshTransport();
+      this.transport = await SshTransportFactory.createLiveSshTransport();
       this.currentPath = '/';
     } else {
       this.transport = new MockShellTransport();

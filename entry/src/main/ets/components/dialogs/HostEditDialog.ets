@@ -1,5 +1,8 @@
+import { AppColors } from '../../common/Constants';
 import { ThemePalette, getPalette } from '../../common/ThemeManager';
 import { AuthType, HostItem, HostMode, createDefaultHost } from '../../model/HostModel';
+import { NativeSshTransport } from '../../services/NativeSshTransport';
+import { NativeProbeResult } from 'libopspocket_ssh.so';
 import { showToast } from '../../common/Utils';
 
 @CustomDialog
@@ -20,6 +23,9 @@ export struct HostEditDialog {
   @State draftPrivateKey: string = '';
   @State draftGroup: string = '云服务器';
   @State draftRemark: string = '';
+  @State isTestingSsh: boolean = false;
+  @State testResultMsg: string = '';
+  @State testResultOk: boolean = false;
 
   aboutToAppear(): void {
     this.draftName = this.initialHost.name;
@@ -137,7 +143,7 @@ export struct HostEditDialog {
           }
 
           if (this.draftAuthType === 'key') {
-            TextArea({ placeholder: '粘贴 OpenSSH / PEM 私钥（-----BEGIN OPENSSH PRIVATE KEY-----）', text: this.draftPrivateKey })
+            TextArea({ placeholder: '粘贴 RSA / ECDSA 私钥（PEM 或 OPENSSH 格式；密码认证支持全部 OpenSSH 服务）', text: this.draftPrivateKey })
               .height(92)
               .fontSize(11)
               .fontFamily('monospace')
@@ -192,6 +198,81 @@ export struct HostEditDialog {
           .onChange((val: string) => {
             this.draftRemark = val;
           })
+
+        if (this.draftMode === 'ssh') {
+          Row({ space: 8 }) {
+            Button(this.isTestingSsh ? '直连测试中...' : '测试直连 (SSH2)')
+              .layoutWeight(1)
+              .height(34)
+              .fontSize(12)
+              .enabled(!this.isTestingSsh && this.draftHost.trim() !== '')
+              .backgroundColor(this.palette().primaryLight)
+              .fontColor(this.palette().primary)
+              .onClick(async () => {
+                const rawPort: string = this.draftPort.trim();
+                let portNum: number = 22;
+                if (rawPort !== '') {
+                  const p: number = parseInt(rawPort, 10);
+                  if (isNaN(p) || p < 1 || p > 65535 || !/^\d+$/.test(rawPort)) {
+                    showToast('端口号必须在 1 ~ 65535 之间');
+                    return;
+                  }
+                  portNum = p;
+                }
+                this.isTestingSsh = true;
+                this.testResultMsg = '正在通过 Native libssh2 握手并验证认证...';
+                this.testResultOk = false;
+                const probeTarget: HostItem = {
+                  id: this.initialHost.id,
+                  name: this.draftName.trim() === '' ? 'probe' : this.draftName.trim(),
+                  mode: 'ssh',
+                  host: this.draftHost.trim(),
+                  port: portNum,
+                  username: this.draftUser.trim() === '' ? 'root' : this.draftUser.trim(),
+                  authType: this.draftAuthType,
+                  password: this.draftPass,
+                  privateKey: this.draftPrivateKey.trim(),
+                  groupName: this.draftGroup,
+                  remark: this.draftRemark,
+                  isPinned: false,
+                  updatedAt: Date.now()
+                };
+                const res: NativeProbeResult = await NativeSshTransport.probeHost(probeTarget);
+                this.isTestingSsh = false;
+                this.testResultOk = res.ok;
+                this.testResultMsg = res.ok
+                  ? `直连成功 (${res.latencyMs}ms) · ${res.fingerprint}`
+                  : res.message;
+              })
+
+            if (this.draftHost.trim() !== '') {
+              Button('清指纹')
+                .height(34)
+                .fontSize(11)
+                .backgroundColor(this.palette().bgInput)
+                .fontColor(this.palette().textSecondary)
+                .onClick(() => {
+                  const p: number = parseInt(this.draftPort.trim(), 10);
+                  const removed: boolean = NativeSshTransport.removeKnownHost(
+                    this.draftHost.trim(),
+                    !isNaN(p) && p > 0 && p <= 65535 ? p : 22
+                  );
+                  showToast(removed ? '已移除该主机旧指纹记录' : '未找到该主机的历史指纹');
+                })
+            }
+          }
+          .width('100%')
+
+          if (this.testResultMsg !== '') {
+            Text(this.testResultMsg)
+              .width('100%')
+              .padding(8)
+              .fontSize(11)
+              .fontColor(this.testResultOk ? AppColors.SUCCESS : AppColors.DANGER)
+              .backgroundColor(this.palette().bgInput)
+              .borderRadius(8)
+          }
+        }
 
         Row({ space: 10 }) {
           Button('取消')

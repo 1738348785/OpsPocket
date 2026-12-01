@@ -5,5 +5,7 @@
   "main": "",
   "author": "",
   "license": "MIT",
-  "dependencies": {}
+  "dependencies": {
+    "libopspocket_ssh.so": "file:./src/main/cpp/types/libopspocket_ssh"
+  }
 }

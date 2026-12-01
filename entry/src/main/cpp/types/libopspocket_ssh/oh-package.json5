@@ -1,0 +1,6 @@
+{
+  "name": "libopspocket_ssh.so",
+  "types": "./Index.d.ts",
+  "version": "1.0.0",
+  "description": "OpsPocket Native libssh2 + MbedTLS direct SSH/SFTP binding"
+}

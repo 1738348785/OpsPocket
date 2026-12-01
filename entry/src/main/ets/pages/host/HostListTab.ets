@@ -4,8 +4,9 @@ import { AppColors, HOST_GROUPS, PAGE_SIZE, ProbeRouteParams, Routes, SftpRouteP
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, formatErrorMessage, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
-import { PrefsHelper } from '../../database/PrefsHelper';
+import { PrefsHelper, SSH_ENGINE_BRIDGE } from '../../database/PrefsHelper';
 import { HostItem, createDefaultHost } from '../../model/HostModel';
+import { MockShellTransport } from '../../services/MockShellTransport';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
 import { HostEditDialog } from '../../components/dialogs/HostEditDialog';
 
@@ -24,6 +25,7 @@ export struct HostListTab {
   @State hasMore: boolean = true;
   @State offsetCount: number = 0;
   @State totalHostCount: number = 0;
+  @State sshEngineHint: string = 'Native 直连';
 
   private editingTarget: HostItem = createDefaultHost();
   private editingIsEdit: boolean = false;
@@ -52,7 +54,7 @@ export struct HostListTab {
       }
     }
     const totalSuffix: string = this.totalHostCount > this.hosts.length ? `共 ${this.totalHostCount} 台 · ` : '';
-    return `${totalSuffix}已显示 ${this.hosts.length} 台 · 沙箱 ${sandboxCnt} · SSH ${sshCnt}`;
+    return `${totalSuffix}已显示 ${this.hosts.length} 台 · 沙箱 ${sandboxCnt} · SSH ${sshCnt} · ${this.sshEngineHint}`;
   }
 
   async loadInitial(silent: boolean = false): Promise<void> {
@@ -61,7 +63,11 @@ export struct HostListTab {
     }
     this.hasError = false;
     try {
-      const simError: boolean = await PrefsHelper.getInstance().getSimulateLoadError();
+      const prefs: PrefsHelper = PrefsHelper.getInstance();
+      const sshLive: boolean = await prefs.getSshLiveMode();
+      const sshEngine: string = await prefs.getSshEngine();
+      this.sshEngineHint = !sshLive ? '仅沙箱演练' : (sshEngine === SSH_ENGINE_BRIDGE ? 'WS网关模式' : 'Native直连');
+      const simError: boolean = await prefs.getSimulateLoadError();
       if (simError) {
         this.hasError = true;
         this.errorMsg = '已开启「模拟加载异常」，可前往「我的 -> 关于 -> 开发者选项」关闭或点击重试。';
@@ -162,7 +168,7 @@ export struct HostListTab {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Button('网关')
+        Button('SSH引擎')
           .height(34)
           .fontSize(12)
           .backgroundColor(this.palette().bgInput)
@@ -335,18 +341,30 @@ export struct HostListTab {
                             });
                           })
 
-                        Button('测连通')
-                          .height(34)
-                          .fontSize(12)
-                          .backgroundColor(this.palette().bgInput)
-                          .fontColor(this.palette().textPrimary)
-                          .onClick(() => {
-                            const routeParams: ProbeRouteParams = { host: item.host, port: item.port };
-                            router.pushUrl({
-                              url: Routes.NET_PROBE,
-                              params: routeParams
-                            });
-                          })
+                        if (item.mode === 'ssh') {
+                          Button('测连通')
+                            .height(34)
+                            .fontSize(12)
+                            .backgroundColor(this.palette().bgInput)
+                            .fontColor(this.palette().textPrimary)
+                            .onClick(() => {
+                              const routeParams: ProbeRouteParams = { host: item.host, port: item.port };
+                              router.pushUrl({
+                                url: Routes.NET_PROBE,
+                                params: routeParams
+                              });
+                            })
+                        } else {
+                          Button('重置')
+                            .height(34)
+                            .fontSize(12)
+                            .backgroundColor(this.palette().bgInput)
+                            .fontColor(this.palette().textSecondary)
+                            .onClick(() => {
+                              MockShellTransport.resetSandboxHost(item.id);
+                              showToast(`已重置沙箱 ${item.name}`);
+                            })
+                        }
 
                         Button('编辑')
                           .height(34)

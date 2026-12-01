@@ -27,6 +27,10 @@ export class MockShellTransport implements ITerminalTransport {
     MockShellTransport.sandboxes.clear();
   }
 
+  static resetSandboxHost(hostId: number): void {
+    MockShellTransport.sandboxes.delete(hostId);
+  }
+
   private static getOrCreateState(host: HostItem): SandboxState {
     const existing: SandboxState | undefined = MockShellTransport.sandboxes.get(host.id);
     if (existing !== undefined) {
