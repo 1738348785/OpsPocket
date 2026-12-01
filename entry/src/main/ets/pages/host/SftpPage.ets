@@ -5,7 +5,7 @@ import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { formatBytes, formatErrorMessage, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
-import { PrefsHelper, SSH_ENGINE_BRIDGE } from '../../database/PrefsHelper';
+import { PrefsHelper } from '../../database/PrefsHelper';
 import { HostItem, createDefaultHost } from '../../model/HostModel';
 import { RemoteFileItem, SftpActionResult, SftpReadResult } from '../../model/SftpModel';
 import { ITerminalTransport } from '../../services/ITerminalTransport';
@@ -85,11 +85,10 @@ struct SftpPage {
     const prefs: PrefsHelper = PrefsHelper.getInstance();
     const sshLive: boolean = await prefs.getSshLiveMode();
     if (this.host.mode === 'ssh' && sshLive) {
-      const engine: string = await prefs.getSshEngine();
       this.transport = await SshTransportFactory.createLiveSshTransport();
       this.currentPath = '/';
-      this.isNativeMode = engine !== SSH_ENGINE_BRIDGE;
-      this.transportDesc = this.isNativeMode ? 'Native SSH2 直连目录' : 'WS-SSH 网关远程目录';
+      this.isNativeMode = true;
+      this.transportDesc = 'Native SSH2 直连目录';
     } else {
       this.transport = new MockShellTransport();
       this.currentPath = '/var/log';

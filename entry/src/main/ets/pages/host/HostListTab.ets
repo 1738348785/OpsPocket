@@ -4,7 +4,7 @@ import { AppColors, HOST_GROUPS, PAGE_SIZE, ProbeRouteParams, Routes, SftpRouteP
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, formatErrorMessage, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
-import { PrefsHelper, SSH_ENGINE_BRIDGE } from '../../database/PrefsHelper';
+import { PrefsHelper } from '../../database/PrefsHelper';
 import { HostItem, createDefaultHost } from '../../model/HostModel';
 import { MockShellTransport } from '../../services/MockShellTransport';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
@@ -65,8 +65,7 @@ export struct HostListTab {
     try {
       const prefs: PrefsHelper = PrefsHelper.getInstance();
       const sshLive: boolean = await prefs.getSshLiveMode();
-      const sshEngine: string = await prefs.getSshEngine();
-      this.sshEngineHint = !sshLive ? '仅沙箱演练' : (sshEngine === SSH_ENGINE_BRIDGE ? 'WS网关模式' : 'Native直连');
+      this.sshEngineHint = sshLive ? 'Native 直连' : '仅沙箱演练';
       const simError: boolean = await prefs.getSimulateLoadError();
       if (simError) {
         this.hasError = true;
@@ -165,14 +164,14 @@ export struct HostListTab {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
 
-          Button('引擎')
+          Button('安全')
             .height(32)
             .fontSize(12)
             .padding({ left: 10, right: 10 })
             .backgroundColor(this.palette().bgInput)
             .fontColor(this.palette().textPrimary)
             .onClick(() => {
-              router.pushUrl({ url: Routes.SSH_GATEWAY });
+              router.pushUrl({ url: Routes.SSH_SECURITY });
             })
 
           Button('搜索')

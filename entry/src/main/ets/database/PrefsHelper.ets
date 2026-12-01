@@ -4,9 +4,6 @@ import { ModelProfileItem, ProfileInfo } from '../model/AgentModel';
 
 const PREFS_NAME: string = 'opspocket_prefs';
 
-export const SSH_ENGINE_NATIVE: string = 'native';
-export const SSH_ENGINE_BRIDGE: string = 'bridge';
-
 export class PrefsHelper {
   private static instance: PrefsHelper | null = null;
   private pref: preferences.Preferences | null = null;
@@ -49,11 +46,8 @@ export class PrefsHelper {
       ];
       await this.saveModels(defaults);
       await this.setString('active_model_id', 'deepseek');
-      await this.setString('bridge_url', 'ws://10.0.2.2:8765');
-      await this.setString('bridge_token', '');
       await this.setString('run_mode', 'live');
       await this.setString('ssh_live_mode', 'true');
-      await this.setString('ssh_engine', SSH_ENGINE_NATIVE);
       await this.setString('ai_live_mode', 'false');
       await this.setNumber('terminal_font_size', 13);
       await this.setBoolean('dark_mode', false);
@@ -65,7 +59,6 @@ export class PrefsHelper {
     } else {
       const nativeMigrated: boolean = await this.getBoolean('ssh_native_default_migrated', false);
       if (!nativeMigrated) {
-        await this.setString('ssh_engine', SSH_ENGINE_NATIVE);
         await this.setString('ssh_live_mode', 'true');
         await this.setBoolean('ssh_native_default_migrated', true);
       }
@@ -152,15 +145,6 @@ export class PrefsHelper {
     await this.setRunMode(enabled ? 'live' : 'sandbox');
   }
 
-  async getSshEngine(): Promise<string> {
-    const val: string = await this.getString('ssh_engine', SSH_ENGINE_NATIVE);
-    return val === SSH_ENGINE_BRIDGE ? SSH_ENGINE_BRIDGE : SSH_ENGINE_NATIVE;
-  }
-
-  async setSshEngine(engine: string): Promise<void> {
-    await this.setString('ssh_engine', engine === SSH_ENGINE_BRIDGE ? SSH_ENGINE_BRIDGE : SSH_ENGINE_NATIVE);
-  }
-
   async getAiLiveMode(): Promise<boolean> {
     const val: string = await this.getString('ai_live_mode', 'false');
     return val === 'true';
@@ -184,22 +168,6 @@ export class PrefsHelper {
 
   async setDarkMode(isDark: boolean): Promise<void> {
     await this.setBoolean('dark_mode', isDark);
-  }
-
-  async getBridgeUrl(): Promise<string> {
-    return await this.getString('bridge_url', 'ws://10.0.2.2:8765');
-  }
-
-  async setBridgeUrl(url: string): Promise<void> {
-    await this.setString('bridge_url', url.trim());
-  }
-
-  async getBridgeToken(): Promise<string> {
-    return await this.getString('bridge_token', '');
-  }
-
-  async setBridgeToken(token: string): Promise<void> {
-    await this.setString('bridge_token', token.trim());
   }
 
   async getActiveModelId(): Promise<string> {

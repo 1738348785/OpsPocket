@@ -50,7 +50,7 @@ export struct AgentChatTab {
   private readonly quickPrompts: QuickPromptItem[] = [
     { label: '查主机与沙箱', prompt: '帮我查看当前有哪些主机和沙箱' },
     { label: '未解决故障', prompt: '有哪些未解决的排查中故障？' },
-    { label: '探测端口', prompt: '帮我探测 10.0.2.2:8765 端口连通性' },
+    { label: '探测端口', prompt: '帮我探测 127.0.0.1:22 端口连通性' },
     { label: '排查 502 / 磁盘', prompt: '分析一下 Nginx 502 和磁盘 98% 怎么排查' },
     { label: '归档排错日志', prompt: '把刚才的问题归档到排错日志' }
   ];

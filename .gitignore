@@ -21,14 +21,9 @@
 *.cer
 *.p7b
 
-# Python ssh-bridge
+# Secrets & OS
 __pycache__/
 *.py[cod]
-.venv/
-venv/
-
-# Secrets & OS
 .env
-.opspocket_known_hosts
 .DS_Store
 Thumbs.db

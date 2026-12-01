@@ -582,9 +582,9 @@ export class RdbHelper {
       },
       {
         'kind': 'bug',
-        'title': 'Docker 容器内无法访问宿主机桥接端口',
+        'title': 'Docker 容器内无法访问宿主机服务端口',
         'category': 'Docker',
-        'command_text': 'ufw allow in on docker0 to any port 8765',
+        'command_text': 'ufw allow in on docker0 to any port 8080',
         'note': '原因：宿主机防火墙拦截了 docker0 网桥流量；放行对应网口后恢复。',
         'status': 'resolved',
         'is_favorite': 0,
@@ -592,10 +592,10 @@ export class RdbHelper {
       },
       {
         'kind': 'bug',
-        'title': '模拟器访问宿主机 localhost 失败',
-        'category': 'ArkTS',
-        'command_text': 'ws://10.0.2.2:8765',
-        'note': '模拟器内部 127.0.0.1 指向模拟器自身，连接宿主机服务需改为 10.0.2.2 或局域网 IP。',
+        'title': 'SSH 22 端口连接超时排查',
+        'category': 'Linux',
+        'command_text': 'ss -tulpn | grep :22 && ufw status',
+        'note': '若云主机 TCP 22 超时，优先排查云厂商安全组入站规则与本机 sshd / 防火墙放行情况。',
         'status': 'resolved',
         'is_favorite': 1,
         'updated_at': now - 15000

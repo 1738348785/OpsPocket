@@ -25,7 +25,7 @@ export class Routes {
   static readonly INDEX: string = 'pages/Index';
   static readonly TERMINAL: string = 'pages/host/TerminalPage';
   static readonly SFTP: string = 'pages/host/SftpPage';
-  static readonly SSH_GATEWAY: string = 'pages/host/SshGatewayPage';
+  static readonly SSH_SECURITY: string = 'pages/host/SshSecurityPage';
   static readonly MODEL_CONFIG: string = 'pages/agent/ModelConfigPage';
   static readonly SNIPPET_DETAIL: string = 'pages/snippet/SnippetDetailPage';
   static readonly GLOBAL_SEARCH: string = 'pages/snippet/GlobalSearchPage';

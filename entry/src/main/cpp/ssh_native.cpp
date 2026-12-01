@@ -327,7 +327,7 @@ static bool verifyOrStoreHostKey(
     if (foundMismatch) {
         outError = "SSH 主机密钥指纹变更（" + targetKey + " " + typeName + "）！预期 " +
                    expectedFp + "，实际 " + outFingerprint +
-                   "；若确认服务器已重装，请在网关/主机安全页清理旧指纹后重试。";
+                   "；若确认服务器已重装，请在「SSH 安全与连接设置」或主机编辑页清理旧指纹后重试。";
         return false;
     }
     if (cfg.strictHostKey) {

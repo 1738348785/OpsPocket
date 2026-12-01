@@ -3,7 +3,7 @@
     "pages/Index",
     "pages/host/TerminalPage",
     "pages/host/SftpPage",
-    "pages/host/SshGatewayPage",
+    "pages/host/SshSecurityPage",
     "pages/agent/ModelConfigPage",
     "pages/snippet/SnippetDetailPage",
     "pages/snippet/GlobalSearchPage",

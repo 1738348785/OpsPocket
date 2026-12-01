@@ -24,15 +24,15 @@ interface BatchPortItem {
 struct NetProbePage {
   @StorageProp('darkMode') isDark: boolean = false;
   @State probeMode: string = 'tcp';
-  @State targetHost: string = '10.0.2.2';
-  @State targetPort: string = '8765';
+  @State targetHost: string = '127.0.0.1';
+  @State targetPort: string = '22';
   @State targetUrl: string = 'https://www.baidu.com';
   @State isProbing: boolean = false;
   @State isBatchScanning: boolean = false;
   @State lastResult: PortProbeResult | null = null;
   @State batchResults: BatchPortItem[] = [];
 
-  private readonly commonPorts: number[] = [22, 80, 443, 3306, 6379, 8080, 8765];
+  private readonly commonPorts: number[] = [22, 80, 443, 3306, 5432, 6379, 8080];
   private isDisposed: boolean = false;
 
   private palette(): ThemePalette {
@@ -67,12 +67,12 @@ struct NetProbePage {
         return 'HTTPS';
       case 3306:
         return 'MySQL';
+      case 5432:
+        return 'PGSQL';
       case 6379:
         return 'Redis';
       case 8080:
         return 'API';
-      case 8765:
-        return 'Bridge';
       default:
         return 'TCP';
     }
@@ -380,7 +380,7 @@ struct NetProbePage {
           if (this.isProbing || this.isBatchScanning) {
             Row({ space: 10 }) {
               LoadingProgress().width(24).height(24).color(this.palette().primary)
-              Text(this.isBatchScanning ? '正在依次探测常用端口 (22/80/443/3306/6379/8080/8765)...' : '正在建立原生 Socket / HTTP 探测连接...')
+              Text(this.isBatchScanning ? '正在依次探测常用端口 (22/80/443/3306/5432/6379/8080)...' : '正在建立原生 Socket / HTTP 探测连接...')
                 .fontSize(13)
                 .fontColor(this.palette().textSecondary)
                 .layoutWeight(1)

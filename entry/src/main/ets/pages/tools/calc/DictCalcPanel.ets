@@ -28,7 +28,6 @@ const DICT_ENTRIES: DictEntry[] = [
   { code: '5432', kind: 'PORT', title: 'PostgreSQL', detail: 'PG 数据库默认端口，排查 pg_hba.conf 访问控制' },
   { code: '6379', kind: 'PORT', title: 'Redis 内存缓存', detail: '切勿无密码暴露 6379 到公网，必须设置 requirepass' },
   { code: '8080', kind: 'PORT', title: '后端 API / SpringBoot', detail: '常见应用服务监听端口，Nginx 常反代转发至 127.0.0.1:8080' },
-  { code: '8765', kind: 'PORT', title: 'OpsPocket ssh-bridge', detail: '本项目 WebSocket-SSH & SFTP 轻量桥接网关默认监听端口' },
   { code: '27017', kind: 'PORT', title: 'MongoDB', detail: '文档型数据库默认端口' }
 ];
 

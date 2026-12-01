@@ -437,10 +437,10 @@ export struct ProfileTab {
 
         Row({ space: 10 }) {
           Column({ space: 2 }) {
-            Text('SSH 引擎与网关设置')
+            Text('SSH 安全与连接设置')
               .fontSize(14)
               .fontColor(this.palette().textPrimary)
-            Text('切换手机端 Native 直连 / ssh-bridge 网关与已知主机指纹')
+            Text('配置 Native 直连开关与管理 known_hosts 主机指纹')
               .fontSize(11)
               .fontColor(this.palette().textMuted)
           }
@@ -454,7 +454,7 @@ export struct ProfileTab {
         .width('100%')
         .padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .onClick(() => {
-          router.pushUrl({ url: Routes.SSH_GATEWAY });
+          router.pushUrl({ url: Routes.SSH_SECURITY });
         })
       }
       .width('100%')

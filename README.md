@@ -1,31 +1,31 @@
 # OpsPocket — 鸿蒙原生 AI 运维终端与开发者工具箱
 
-> 一款基于 HarmonyOS Stage 模型（ArkTS + ArkUI）构建的移动运维与开发效率复合体应用：集 **SSH/沙箱双模式终端、SFTP 远程文件管理、AI Ops Agent（Function Calling + 高危命令拦截）、原生 TCP/HTTP 探针与触控运维计算器** 于一体。
+> 一款基于 HarmonyOS Stage 模型（ArkTS / ArkUI + Native C++ NAPI）构建的移动运维与开发效率应用：集 **端侧直连 SSH2/SFTP（`libssh2` + `MbedTLS`）、离线 `xterm.js` 真实交互终端、仿真故障演练沙箱、AI Ops Agent（Function Calling + 高危命令拦截）、原生 TCP/HTTP 探针与触控运维计算器** 于一体，无需任何外部网关或宿主机代理。
 
 ## 核心亮点
 
-1. **双模式终端引擎（`ITerminalTransport`）与多端自适应**
-   - **真实 SSH 模式**：通过 `WebSocket` 连接轻量 `ssh-bridge` 网关，支持 **密码** 及 **SSH 私钥（Ed25519 / RSA / ECDSA + 可选 Passphrase）** 认证、流式半行 PTY 输出缓冲、窗口尺寸自适应 `resize` 及断线重连/切沙箱恢复横幅。
-   - **本地仿真沙箱（双故障演练场景）**：`sandbox-web-01` 预置 Nginx 502 与根分区占用 98%（`/var/log/huge-access.log`）场景；`sandbox-gpu-02` 预置 CUDA 显存满载（`nvidia-smi` PID `4096`）与容器 `ops-trainer` `OOMKilled` 场景，支持 `kill -9 4096 && docker restart ops-trainer` 联动恢复。
-   - **深浅色主题 & 手机/平板自适应**：支持全局深色/浅色主题持久化切换，基于 `BreakpointSystem` 适配平板侧边导航栏、终端 AI 分栏、Agent 会话 Master-Detail 分栏与双列网格布局。
-2. **SFTP 远程文件管理**
-   - 可点击面包屑导航、文件名实时过滤、按名称/大小/时间排序、新建文件（`+ 文件`）、新建目录（`+ 目录`）、改名（`rename`）、八进制权限修改（`chmod`）、删除及在线文本编辑（≤ 200KB，取消不改原文件），支持一键发送日志给 AI 诊断。
+1. **端侧直连 SSH2 引擎（`NativeSshTransport`）与离线 `xterm.js` 终端**
+   - **纯端侧直连，零外部依赖**：通过 HarmonyOS NDK 编译集成 `libssh2` + `MbedTLS` + `zlib`（同时支持真机 `arm64-v8a` 与模拟器 `x86_64`），直接连接目标 Linux 服务器 `22` 端口；支持密码、`keyboard-interactive` 与 **RSA / ECDSA** 私钥（含 Passphrase）认证。
+   - **离线 `xterm.js` 终端渲染**：内置离线 `xterm.js`（v5.5.0）与 `addon-fit`，支持完整 ANSI 色彩、`vim` / `htop` / `top` 全屏交互、`ResizeObserver` 动态同步 PTY 窗口尺寸、快捷控制键透传（`Esc`、`Tab`、`^C`、`^D`、`^L`、四向键）及 `KeyboardAvoidMode.RESIZE` 软键盘避让。
+   - **TOFU 主机指纹安全校验**：首次连接记录服务器公钥 SHA-256 指纹至应用私有沙箱 `opspocket_known_hosts`，指纹变更时自动阻断连接，并支持在「SSH 安全与连接设置」或主机弹窗内清理指纹。
+   - **本地仿真沙箱（双故障演练场景）**：`sandbox-web-01` 预置 Nginx 502 与根分区占用 98%（`/var/log/huge-access.log`）场景；`sandbox-gpu-02` 预置 CUDA 显存满载（`nvidia-smi` PID `4096`）与容器 `ops-trainer` `OOMKilled` 场景。
+2. **SFTP 远程文件管理与双向传输**
+   - 可点击面包屑导航、文件名实时过滤、按名称/大小/时间排序、新建文件/目录、改名（`rename`）、权限修改（`chmod`）、递归删除、在线文本编辑（≤ 512KB）以及基于 `DocumentViewPicker` 的 **二进制流式上传/下载**，支持一键发送文件内容给 AI 诊断。
 3. **AI Ops Agent + 终端副驾驶**
-   - 支持任意 OpenAI 兼容接口（可直接在端内通过 `GET /models` 或 Ollama `/api/tags` 动态拉取服务端最新模型列表并筛选切换，无硬编码过时模型）与离线指令引擎双模式，支持多轮对话历史（10 条窗口）、多会话切换/删除、代码块一键复制及至多 3 轮 ReAct Tool Calling。
-   - 内置 5 个本地工具：`list_hosts`、`search_commands`、`save_bug_log`、`list_open_bugs`、`probe_tcp_port`（原生 `TCPSocket` 实时测端口并自动归档至工具历史库），内置 **高危命令黑名单拦截**（`rm -rf` / `mkfs` / `reboot` 等强制二次确认）。
-4. **运维工具箱与数据便携闭环**
-   - 原生 `TCPSocket` 单端口探测、常用端口批量扫描矩阵（`22/80/443/3306/6379/8080/8765`）与 `http` 存活检查；
-   - 六合一触控计算器：`chmod` 九宫格、Cron 可视化生成器、IPv4/CIDR 滑块子网计算、四进制（DEC/HEX/BIN/OCT）原反补码与存储换算、Base64/URL/MD5/SHA-256/UUID/时间戳互转、HTTP 状态码与常见端口速查字典；
-   - 支持在「WebSocket-SSH 网关」页一键测试 `ssh-bridge` `/health` 连通性与 Token 鉴权，并支持 `RdbStore` 脱敏 JSON 备份导出与按名称去重导入恢复。
+   - 支持任意 OpenAI 兼容接口（端内动态拉取模型列表）与离线指令引擎双模式，支持多轮对话历史、多会话管理、工具调用轨迹展示及 **高危命令防绕过拦截**（`rm -rf`、引号/反斜杠混淆、`mkfs`、`halt`、`kill -9 -1`、`curl ... | sh` 等强制二次确认）。
+4. **运维工具箱与多端自适应**
+   - 原生 `TCPSocket` 单端口探测、常用端口批量扫描矩阵（`22/80/443/3306/5432/6379/8080`）与 `http` 存活检查；
+   - 六合一触控运维计算器（`chmod`、Cron、IPv4/CIDR、进制/编码/哈希、状态码与端口字典）；
+   - 全局深浅色主题与手机/平板自适应分栏（`BreakpointSystem`），支持 `RdbStore` 脱敏 JSON 备份导入导出。
 
-## 页面架构（5 主 Tab + 9 路由页）
+## 页面架构
 
 | 编号 | 页面名称 | 位置 | 负责人模块 |
 | :---: | :--- | :--- | :--- |
 | `P-01` | 主机资产列表页 | Tab 1（主机） | 主机与终端模块 |
 | `P-02` | 远程终端 × AI 副驾驶页 | `pages/host/TerminalPage` | 主机与终端模块 |
 | `P-03` | SFTP 远程文件管理页 | `pages/host/SftpPage` | 主机与终端模块 |
-| `P-04` | WebSocket-SSH 网关配置页 | `pages/host/SshGatewayPage` | 主机与终端模块 |
+| `P-04` | SSH 安全与连接设置页 | `pages/host/SshSecurityPage` | 主机与终端模块 |
 | `P-05` | AI 运维 Agent 对话页 | Tab 3（Agent） | Agent 模块 |
 | `P-06` | 大模型 API 配置页 | `pages/agent/ModelConfigPage` | Agent 模块 |
 | `P-07` | 个人中心页 | Tab 5（我的） | 个人中心模块 |
@@ -40,39 +40,23 @@
 ## 仓库目录
 
 ```text
-OpsPocket/                  # HarmonyOS Stage 模型工程根目录（直接在 DevEco Studio 26.0 中打开此目录）
+OpsPocket/                  # HarmonyOS Stage 模型工程根目录（DevEco Studio 26.0+）
 ├── AppScope/               # 应用全局配置与图标资源
-├── entry/                  # 主模块（ArkTS/ArkUI 源码、资源、local test & ohosTest）
+├── entry/                  # 主模块
+│   └── src/main/
+│       ├── cpp/            # Native C++ NAPI 层（ssh_native.cpp + vendored mbedtls & libssh2）
+│       ├── ets/            # ArkTS / ArkUI 源码
+│       └── resources/      # 离线 xterm.js 等资源文件
 ├── hvigor/                 # Hvigor 构建配置（modelVersion: 26.0.0）
-├── ssh-bridge/             # 轻量 Python (aiohttp + paramiko) WebSocket-SSH & SFTP 网关
 ├── build-profile.json5     # 工程级构建配置（targetSdkVersion: 26.0.0, compatibleSdkVersion: 5.0.0(12)）
-├── code-linter.json5       # DevEco Studio 26.0 代码检查规则
-├── hvigorfile.ts           # 工程级 Hvigor 构建脚本
+├── code-linter.json5       # 代码检查规则
+├── hvigorfile.ts           # Hvigor 构建脚本
 ├── oh-package.json5        # 工程级包配置与测试依赖
-├── oh-package-lock.json5   # 依赖锁文件
-├── README.md
-└── LICENSE
+└── README.md
 ```
 
 ## 快速开始
 
-### 1. 运行鸿蒙客户端
-1. 直接将仓库根目录 `OpsPocket/` 在 **DevEco Studio 26.0+（SDK 26.0.0，兼容 HarmonyOS 5.0.0 / API 12+）** 中打开并等待同步完成。
-2. 推荐使用 **HarmonyOS 模拟器（Emulator）或真机** 运行（完整支持 `RdbStore`、`Preferences`、`TCPSocket`、`http`）。
-3. 首次启动会自动注入预置沙箱主机、运维宏命令与排错样本，无需任何配置即可体验完整终端、SFTP、AI 诊断与持久化功能。
-
-### 2. 启动轻量 SSH/SFTP 网关（可选，真连真实 Linux）
-```bash
-cd ssh-bridge
-pip install -r requirements.txt
-set BRIDGE_TOKEN=opspocket-dev-token
-python bridge_server.py
-```
-在 App 的「主机 -> 网关」或「我的 -> WebSocket-SSH 网关」填写网关地址（模拟器访问宿主机常用 `ws://10.0.2.2:8765`）与 `Bridge Token` 即可连接真实主机。
-
-## 后续规划
-
-- [ ] 通过 NAPI 封装 `libssh2` 实现端侧直连 22 端口（`NativeSshTransport` 实现 `ITerminalTransport`）
-- [ ] 使用 `@kit.AssetStoreKit` 关键资产存储加密保存 SSH 密码、私钥与 LLM API Key
-- [ ] SFTP 支持二进制文件分片上传/下载与断点续传
-- [ ] 多标签页终端会话保活与 ANSI VT100 色彩渲染增强
+1. 使用 **DevEco Studio 26.0+（SDK 26.0.0 / HarmonyOS 5.0.0 API 12+）** 打开 `OpsPocket/` 目录，同步后即可编译运行（Native 模块同时编译 `arm64-v8a` 与 `x86_64`）。
+2. **体验离线演练**：首次启动预置了两台离线沙箱节点，点击「终端」或「SFTP」即可直接体验排查流程。
+3. **直连真实服务器**：点击「+ 新增 -> SSH 远程」填写主机 IP、端口、用户名与密码或 RSA/ECDSA 私钥，点击「测试直连 (SSH2)」确认连通后即可直接管理服务器与 SFTP 文件。

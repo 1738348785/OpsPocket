@@ -148,8 +148,8 @@ export class AgentService {
       required: ['title', 'commandText', 'note']
     };
     const probePortProps: ProbePortProps = {
-      host: { type: 'string', description: '目标主机 IP 或域名，例如 10.0.2.2' },
-      port: { type: 'integer', description: '目标 TCP 端口号 (1-65535)，例如 8765' }
+      host: { type: 'string', description: '目标主机 IP 或域名，例如 127.0.0.1' },
+      port: { type: 'integer', description: '目标 TCP 端口号 (1-65535)，例如 22' }
     };
     const probePortSchema: ToolSchema = {
       type: 'object',
@@ -427,8 +427,8 @@ export class AgentService {
 
     if (promptLower.includes('探测') || promptLower.includes('测端口') || promptLower.includes('通不通') || promptLower.includes('连通')) {
       const target: HostPortTarget | null = extractHostPortFromText(prompt, contextLog);
-      const targetHost: string = target !== null ? target.host : '10.0.2.2';
-      const targetPort: number = target !== null ? target.port : 8765;
+      const targetHost: string = target !== null ? target.host : '127.0.0.1';
+      const targetPort: number = target !== null ? target.port : 22;
       const probeArgs: ProbePortArgs = { host: targetHost, port: targetPort };
       const rec: ToolCallRecord = await AgentService.executeLocalTool('probe_tcp_port', JSON.stringify(probeArgs));
       calls.push(rec);
