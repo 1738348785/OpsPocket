@@ -120,7 +120,7 @@ struct SftpPage {
       this.transport = await SshTransportFactory.createLiveSshTransport();
       this.currentPath = '/';
       this.isNativeMode = true;
-      this.transportDesc = 'Native SSH2 直连目录';
+      this.transportDesc = 'SFTP 远程目录';
     } else {
       this.transport = new MockShellTransport();
       this.currentPath = '/var/log';
@@ -337,7 +337,7 @@ struct SftpPage {
 
   private async uploadSelectedFile(): Promise<void> {
     if (!this.canBinaryTransfer()) {
-      showToast('文件导入仅支持 Native SSH 主机与 Local 本机沙箱');
+      showToast('文件导入仅支持 SSH 远程主机与 Local 本机沙箱');
       return;
     }
     if (this.transferStatus !== '') {
@@ -385,7 +385,7 @@ struct SftpPage {
 
   private async downloadRemoteFile(item: RemoteFileItem): Promise<void> {
     if (!this.canBinaryTransfer()) {
-      showToast('文件导出仅支持 Native SSH 主机与 Local 本机沙箱');
+      showToast('文件导出仅支持 SSH 远程主机与 Local 本机沙箱');
       return;
     }
     if (this.transferStatus !== '') {

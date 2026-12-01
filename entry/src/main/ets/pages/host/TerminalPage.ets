@@ -408,7 +408,7 @@ struct TerminalPage {
         }).catch(() => {});
       }
     } else {
-      showToast('按键透传仅在真实 SSH 终端模式生效');
+      showToast('按键透传仅在 SSH 终端模式生效');
     }
   }
 
@@ -432,7 +432,7 @@ struct TerminalPage {
     if (forceSandbox) {
       this.appendOutput('[演练切换] 已以本地仿真沙箱接管当前会话（不影响原有 SSH 凭据）。\n');
     } else if (this.host.mode === 'ssh' && !sshLive) {
-      this.appendOutput('[提示] 当前已关闭「真实 SSH 直连模式」，如需直连请在「我的」或「主机 -> 安全」中开启。\n');
+      this.appendOutput('[提示] 当前处于全局演练模式（SSH 主机已切换为本地沙箱），可在「我的」或「主机 -> 安全」恢复正常 SSH 连接。\n');
     }
 
     await this.transport.resize(this.termCols, this.termRows);

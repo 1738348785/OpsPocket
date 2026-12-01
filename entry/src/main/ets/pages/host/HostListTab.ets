@@ -25,7 +25,7 @@ export struct HostListTab {
   @State hasMore: boolean = true;
   @State offsetCount: number = 0;
   @State totalHostCount: number = 0;
-  @State sshEngineHint: string = 'Native 直连';
+  @State sshEngineHint: string = '';
 
   private editingTarget: HostItem = createDefaultHost();
   private editingIsEdit: boolean = false;
@@ -57,7 +57,8 @@ export struct HostListTab {
       }
     }
     const totalSuffix: string = this.totalHostCount > this.hosts.length ? `共 ${this.totalHostCount} 台 · ` : '';
-    return `${totalSuffix}已显示 ${this.hosts.length} 台 · 本机 ${localCnt} · 沙箱 ${sandboxCnt} · SSH ${sshCnt} · ${this.sshEngineHint}`;
+    const modeSuffix: string = this.sshEngineHint !== '' ? ` · ${this.sshEngineHint}` : '';
+    return `${totalSuffix}已显示 ${this.hosts.length} 台 · 本机 ${localCnt} · 沙箱 ${sandboxCnt} · SSH ${sshCnt}${modeSuffix}`;
   }
 
   async loadInitial(silent: boolean = false): Promise<void> {
@@ -68,7 +69,7 @@ export struct HostListTab {
     try {
       const prefs: PrefsHelper = PrefsHelper.getInstance();
       const sshLive: boolean = await prefs.getSshLiveMode();
-      this.sshEngineHint = sshLive ? 'Native 直连' : '仅沙箱演练';
+      this.sshEngineHint = sshLive ? '' : '全局演练模式';
       const simError: boolean = await prefs.getSimulateLoadError();
       if (simError) {
         this.hasError = true;
@@ -199,7 +200,7 @@ export struct HostListTab {
         }
         .width('100%')
 
-        Text(this.hosts.length > 0 ? this.getHostSummaryText() : 'SSH 远程直连 · 本地仿真演练沙箱')
+        Text(this.hosts.length > 0 ? this.getHostSummaryText() : 'SSH 远程 · 本机网络终端 · 仿真沙箱')
           .width('100%')
           .fontSize(12)
           .fontColor(this.palette().textSecondary)

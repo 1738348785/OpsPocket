@@ -50,11 +50,11 @@ struct SshSecurityPage {
           Column({ space: 12 }) {
             Row({ space: 12 }) {
               Column({ space: 2 }) {
-                Text('真实 SSH 直连模式')
+                Text('SSH 真实连接')
                   .fontSize(15)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(this.palette().textPrimary)
-                Text('开启后 SSH 主机直接 TCP 连接目标服务器；关闭时所有主机统一走本地离线沙箱演练')
+                Text('开启后连接实际服务器；关闭时所有 SSH 主机统一切换为本地离线沙箱演练')
                   .fontSize(11)
                   .lineHeight(16)
                   .fontColor(this.palette().textMuted)
@@ -66,17 +66,17 @@ struct SshSecurityPage {
                 .onChange(async (isOn: boolean) => {
                   this.sshLiveMode = isOn;
                   await PrefsHelper.getInstance().setSshLiveMode(isOn);
-                  showToast(isOn ? '已开启真实 SSH 直连' : '已切换为全局沙箱演练');
+                  showToast(isOn ? '已开启真实 SSH 连接' : '已切换为全局沙箱演练');
                 })
             }
             .width('100%')
 
             Column({ space: 8 }) {
-              Text('Native SSH2 / SFTP 直连引擎 (libssh2 + OpenSSL 3.5)')
+              Text('SSH2 / SFTP 安全传输引擎 (libssh2 + OpenSSL 3.5)')
                 .fontSize(13)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(AppColors.SUCCESS)
-              Text('端侧直接建立 SSH2 会话，无需任何外部网关或宿主机代理。支持 Ed25519 / Curve25519、AES-GCM / ChaCha20-Poly1305、交互式 PTY 终端（xterm-256color）、密码与 keyboard-interactive 认证、Ed25519 / RSA / ECDSA 私钥认证以及 SFTP 文件管理与二进制流式上传/下载。')
+              Text('端侧建立加密 SSH2 会话与 SFTP 通道，支持 Ed25519 / Curve25519、AES-GCM / ChaCha20-Poly1305、xterm-256color 交互式终端、密码与 keyboard-interactive 认证、Ed25519 / RSA / ECDSA 私钥认证以及流式文件传输。')
                 .fontSize(12)
                 .lineHeight(18)
                 .fontColor(this.palette().textSecondary)

@@ -246,7 +246,7 @@ export struct HostEditDialog {
 
         if (this.draftMode === 'ssh') {
           Row({ space: 8 }) {
-            Button(this.isTestingSsh ? '直连测试中...' : '测试直连 (SSH2)')
+            Button(this.isTestingSsh ? '测试中...' : '测试连接')
               .layoutWeight(1)
               .height(34)
               .fontSize(12)
@@ -265,7 +265,7 @@ export struct HostEditDialog {
                   portNum = p;
                 }
                 this.isTestingSsh = true;
-                this.testResultMsg = '正在通过 Native libssh2 握手并验证认证...';
+                this.testResultMsg = '正在连接服务器并验证 SSH 认证...';
                 this.testResultOk = false;
                 const probeTarget: HostItem = {
                   id: this.initialHost.id,
@@ -286,7 +286,7 @@ export struct HostEditDialog {
                 this.isTestingSsh = false;
                 this.testResultOk = res.ok;
                 this.testResultMsg = res.ok
-                  ? `直连成功 (${res.latencyMs}ms) · ${res.fingerprint}`
+                  ? `连接成功 (${res.latencyMs}ms) · ${res.fingerprint}`
                   : res.message;
               })
 

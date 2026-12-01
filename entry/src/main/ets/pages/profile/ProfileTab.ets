@@ -365,10 +365,10 @@ export struct ProfileTab {
       Column({ space: 0 }) {
         Row({ space: 12 }) {
           Column({ space: 2 }) {
-            Text('真实 SSH 连接模式')
+            Text('SSH 连接真实服务器')
               .fontSize(14)
               .fontColor(this.palette().textPrimary)
-            Text('开启时直连真实服务器；关闭时 SSH 主机也使用本地沙箱演练')
+            Text('关闭时所有 SSH 主机将切为本地离线沙箱演练')
               .fontSize(11)
               .fontColor(this.palette().textMuted)
           }
@@ -379,7 +379,7 @@ export struct ProfileTab {
             .onChange(async (isOn: boolean) => {
               this.sshLiveMode = isOn;
               await PrefsHelper.getInstance().setSshLiveMode(isOn);
-              showToast(isOn ? '已开启真实 SSH 连接模式' : '已切换为本地沙箱终端');
+              showToast(isOn ? '已开启真实 SSH 连接' : '已切换为本地沙箱终端');
             })
         }
         .width('100%')
@@ -440,7 +440,7 @@ export struct ProfileTab {
             Text('SSH 安全与连接设置')
               .fontSize(14)
               .fontColor(this.palette().textPrimary)
-            Text('配置 Native 直连开关与管理 known_hosts 主机指纹')
+            Text('管理 SSH 连接模式与 known_hosts 主机指纹')
               .fontSize(11)
               .fontColor(this.palette().textMuted)
           }

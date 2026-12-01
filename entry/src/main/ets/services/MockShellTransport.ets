@@ -711,7 +711,7 @@ export class MockShellTransport implements ITerminalTransport {
     } else if (bin === 'echo') {
       out = trimmed.length > 5 ? trimmed.substring(5) : '';
     } else {
-      out = `[sandbox] executed: ${trimmed}\n(提示: 本节点为本地离线沙箱，输入 help 查看内置可交互命令；新增「SSH 远程」主机即可手机直连真实 Linux)`;
+      out = `[sandbox] executed: ${trimmed}\n(提示: 本节点为本地离线沙箱，输入 help 查看内置可交互命令；新增「SSH 远程」主机即可连接真实 Linux 服务器)`;
     }
 
     return { ok: ok, output: out };

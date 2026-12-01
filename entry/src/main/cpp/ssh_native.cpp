@@ -889,12 +889,12 @@ static void releaseSessionTfsns(const std::shared_ptr<SshSessionContext>& ctx) {
 static void shellWorkerLoop(std::shared_ptr<SshSessionContext> ctx) {
     ConnectedSsh conn;
     std::string err;
-    emitStatus(ctx, false, "正在直连 " + ctx->config.host + ":" + std::to_string(ctx->config.port) + "...");
+    emitStatus(ctx, false, "正在连接 " + ctx->config.host + ":" + std::to_string(ctx->config.port) + "...");
 
     if (!openAndAuthenticateSsh(ctx->config, ctx->wakeupFds[0], &ctx->stopRequested, conn, err)) {
         if (!ctx->stopRequested.load()) {
             emitError(ctx, err);
-            emitStatus(ctx, false, "直连失败");
+            emitStatus(ctx, false, "连接失败");
         }
         releaseSessionTfsns(ctx);
         std::lock_guard<std::mutex> lock(g_sessionsMutex);
@@ -942,7 +942,11 @@ static void shellWorkerLoop(std::shared_ptr<SshSessionContext> ctx) {
 
     libssh2_keepalive_config(conn.session, 1, 20);
     libssh2_session_set_blocking(conn.session, 0);
-    emitStatus(ctx, true, "Native SSH 直连 (" + conn.fingerprint.substr(0, 18) + "...)");
+    std::string connectedLabel = "已连接 · " + ctx->config.username + "@" + ctx->config.host;
+    if (ctx->config.port != 22 && ctx->config.port > 0) {
+        connectedLabel += ":" + std::to_string(ctx->config.port);
+    }
+    emitStatus(ctx, true, connectedLabel);
 
     std::string utf8Pending;
     char readBuf[8192];
@@ -1048,7 +1052,7 @@ static void shellWorkerLoop(std::shared_ptr<SshSessionContext> ctx) {
                 utf8Pending.clear();
             }
             if (!ctx->stopRequested.load()) {
-                emitOutput(ctx, "\r\n[Native SSH] 远端已关闭会话\r\n");
+                emitOutput(ctx, "\r\n[SSH] 远端已关闭会话\r\n");
             }
             break;
         }
@@ -1375,7 +1379,7 @@ static void executeAsyncSshWork(napi_env env, void* data) {
             true,
             rtt,
             conn.fingerprint,
-            "SSH2 直连与认证成功 (" + conn.fingerprint + ")"
+            "SSH 连接与认证成功 (" + conn.fingerprint + ")"
         };
         return;
     }

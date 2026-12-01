@@ -43,7 +43,7 @@ export class NativeSshTransport implements ITerminalTransport {
         ok: false,
         latencyMs: 0,
         fingerprint: '',
-        message: formatErrorMessage(err, 'Native SSH 探测失败')
+        message: formatErrorMessage(err, 'SSH 连接测试失败')
       };
     }
   }
@@ -100,7 +100,7 @@ export class NativeSshTransport implements ITerminalTransport {
 
     if (sid <= 0) {
       callbacks.onStatusChange(false, '启动失败');
-      callbacks.onError('无法创建 Native SSH 会话');
+      callbacks.onError('无法创建 SSH 会话');
       return;
     }
     this.sessionId = sid;
