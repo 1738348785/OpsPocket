@@ -59,6 +59,8 @@ struct TerminalPage {
   private recentContextLines: TerminalLine[] = [];
   private pendingLine: TerminalLine | null = null;
   private sandboxLineBuf: string = '';
+  private echoBusy: boolean = false;
+  private promptShown: boolean = false;
   private transport: ITerminalTransport = new MockShellTransport();
   private webController: webview.WebviewController = new webview.WebviewController();
   private webReady: boolean = false;
@@ -182,7 +184,9 @@ struct TerminalPage {
       };
     }
 
-    await this.connectHost();
+    this.cmdHistory = await PrefsHelper.getInstance().getTerminalHistory(this.getHistoryStorageKey());
+    const willAutoExec: boolean = initialCmd !== '' && autoExecute;
+    await this.connectHost(false, willAutoExec);
     if (initialCmd !== '') {
       if (autoExecute) {
         this.executeCommand(initialCmd, true);
@@ -252,6 +256,22 @@ struct TerminalPage {
     }
   }
 
+  private getHistoryStorageKey(): string {
+    return this.host.mode === 'local' ? 'local' : `${this.host.id}`;
+  }
+
+  private formatEchoPrompt(): string {
+    const hostTag: string = this.host.mode === 'local' ? 'device' : this.host.name;
+    return `\x1b[32m${this.host.username}@${hostTag}\x1b[0m:\x1b[36m${this.transport.getCwd()}\x1b[0m$ `;
+  }
+
+  private printLocalPromptIfReady(): void {
+    if (this.isConnected && this.transport.shouldEchoCommand() && !this.promptShown) {
+      this.appendOutput(this.formatEchoPrompt());
+      this.promptShown = true;
+    }
+  }
+
   private getTerminalDisplayWidth(text: string): number {
     let width: number = 0;
     for (let i = 0; i < text.length; i++) {
@@ -305,9 +325,12 @@ struct TerminalPage {
       } else if (ch === '\r' || ch === '\n') {
         const line: string = this.sandboxLineBuf.trim();
         this.sandboxLineBuf = '';
+        this.promptShown = false;
         this.appendOutput('\r\n');
         if (line !== '') {
           this.executeCommand(line, false);
+        } else {
+          this.printLocalPromptIfReady();
         }
       } else if (ch === '\x7f' || ch === '\b') {
         if (this.sandboxLineBuf.length > 0) {
@@ -318,7 +341,14 @@ struct TerminalPage {
         }
       } else if (ch === '\x03') {
         this.sandboxLineBuf = '';
-        this.transport.sendRaw('\x03');
+        this.promptShown = false;
+        if (this.echoBusy) {
+          this.transport.sendRaw('\x03');
+        } else {
+          this.transport.sendRaw('\x03').then(() => {
+            this.printLocalPromptIfReady();
+          }).catch(() => {});
+        }
       } else if (ch >= ' ') {
         this.sandboxLineBuf += ch;
         this.appendOutput(ch);
@@ -330,6 +360,7 @@ struct TerminalPage {
     this.recentContextLines = [];
     this.pendingLine = null;
     this.pendingWebChunks = [];
+    this.promptShown = false;
     if (this.webReady) {
       this.runWebJs('window.opsTerminal && window.opsTerminal.clear()');
     }
@@ -339,16 +370,26 @@ struct TerminalPage {
     if (!this.transport.shouldEchoCommand()) {
       this.transport.sendRaw(bytes);
     } else if (bytes === '\x03') {
-      this.transport.sendRaw('\x03');
+      this.sandboxLineBuf = '';
+      this.promptShown = false;
+      if (this.echoBusy) {
+        this.transport.sendRaw('\x03');
+      } else {
+        this.transport.sendRaw('\x03').then(() => {
+          this.printLocalPromptIfReady();
+        }).catch(() => {});
+      }
     } else {
       showToast('按键透传仅在真实 SSH 终端模式生效');
     }
   }
 
-  private async connectHost(forceSandbox: boolean = false): Promise<void> {
+  private async connectHost(forceSandbox: boolean = false, skipInitialPrompt: boolean = false): Promise<void> {
     await this.transport.disconnect();
     this.pendingLine = null;
     this.sandboxLineBuf = '';
+    this.promptShown = false;
+    this.echoBusy = false;
     this.lastConnectError = '';
 
     const prefs: PrefsHelper = PrefsHelper.getInstance();
@@ -385,6 +426,9 @@ struct TerminalPage {
         showToast(msg);
       }
     });
+    if (!skipInitialPrompt) {
+      this.printLocalPromptIfReady();
+    }
   }
 
   private executeCommand(rawCmd: string, echoPrompt: boolean = true): void {
@@ -395,11 +439,18 @@ struct TerminalPage {
     if (cmd === 'clear' && this.transport.shouldEchoCommand()) {
       this.clearTerminalScreen();
       this.cmdInput = '';
+      this.sandboxLineBuf = '';
+      if (!this.echoBusy) {
+        this.printLocalPromptIfReady();
+      }
       return;
     }
-    this.cmdHistory.push(cmd);
-    if (this.cmdHistory.length > 40) {
-      this.cmdHistory = this.cmdHistory.slice(-40);
+    if (this.cmdHistory.length === 0 || this.cmdHistory[this.cmdHistory.length - 1] !== cmd) {
+      this.cmdHistory.push(cmd);
+      if (this.cmdHistory.length > 40) {
+        this.cmdHistory = this.cmdHistory.slice(-40);
+      }
+      PrefsHelper.getInstance().setTerminalHistory(this.getHistoryStorageKey(), this.cmdHistory).catch(() => {});
     }
     this.historyCursor = -1;
 
@@ -422,13 +473,27 @@ struct TerminalPage {
     this.forceRunCommand(cmd, echoPrompt);
   }
 
-  private forceRunCommand(cmd: string, echoPrompt: boolean = true): void {
-    const hostTag: string = this.host.mode === 'local' ? 'device' : this.host.name;
-    if (echoPrompt && this.transport.shouldEchoCommand()) {
-      this.appendOutput(`${this.host.username}@${hostTag}:${this.transport.getCwd()}$ ${cmd}\n`);
+  private async forceRunCommand(cmd: string, echoPrompt: boolean = true): Promise<void> {
+    if (this.transport.shouldEchoCommand()) {
+      if (echoPrompt) {
+        if (this.promptShown && this.sandboxLineBuf === '') {
+          this.appendOutput(`${cmd}\n`);
+        } else {
+          const sep: string = this.sandboxLineBuf !== '' ? '\r\n' : '';
+          this.appendOutput(`${sep}${this.formatEchoPrompt()}${cmd}\n`);
+        }
+        this.sandboxLineBuf = '';
+      }
+      this.promptShown = false;
     }
     this.cmdInput = '';
-    this.transport.sendCommand(cmd);
+    this.echoBusy = true;
+    try {
+      await this.transport.sendCommand(cmd);
+    } finally {
+      this.echoBusy = false;
+    }
+    this.printLocalPromptIfReady();
   }
 
   private stepHistory(direction: number): void {
@@ -664,6 +729,13 @@ struct TerminalPage {
               .onClick(() => {
                 this.executeCommand(qCmd);
               })
+              .gesture(
+                LongPressGesture()
+                  .onAction(() => {
+                    this.cmdInput = qCmd;
+                    showToast('已填入输入框，可修改参数后发送');
+                  })
+              )
           }, (qCmd: string) => qCmd)
         }
         .padding({ left: 10, right: 10, top: 6, bottom: 4 })
@@ -676,7 +748,9 @@ struct TerminalPage {
 
       Scroll() {
         Row({ space: 6 }) {
-          TerminalKeyChip({ label: 'Esc', onTap: () => { this.sendBytesToTerminal('\x1b'); } })
+          if (this.host.mode === 'ssh') {
+            TerminalKeyChip({ label: 'Esc', onTap: () => { this.sendBytesToTerminal('\x1b'); } })
+          }
           TerminalKeyChip({
             label: 'Tab',
             onTap: async () => {
@@ -691,7 +765,9 @@ struct TerminalPage {
             }
           })
           TerminalKeyChip({ label: '^C', onTap: () => { this.sendBytesToTerminal('\x03'); } })
-          TerminalKeyChip({ label: '^D', onTap: () => { this.sendBytesToTerminal('\x04'); } })
+          if (this.host.mode === 'ssh') {
+            TerminalKeyChip({ label: '^D', onTap: () => { this.sendBytesToTerminal('\x04'); } })
+          }
           TerminalKeyChip({
             label: '^L',
             onTap: () => {
@@ -699,6 +775,9 @@ struct TerminalPage {
                 this.sendBytesToTerminal('\x0c');
               } else {
                 this.clearTerminalScreen();
+                if (!this.echoBusy) {
+                  this.printLocalPromptIfReady();
+                }
               }
             }
           })
@@ -722,8 +801,10 @@ struct TerminalPage {
               }
             }
           })
-          TerminalKeyChip({ label: '←', onTap: () => { this.sendBytesToTerminal('\x1b[D'); } })
-          TerminalKeyChip({ label: '→', onTap: () => { this.sendBytesToTerminal('\x1b[C'); } })
+          if (this.host.mode === 'ssh') {
+            TerminalKeyChip({ label: '←', onTap: () => { this.sendBytesToTerminal('\x1b[D'); } })
+            TerminalKeyChip({ label: '→', onTap: () => { this.sendBytesToTerminal('\x1b[C'); } })
+          }
           TerminalKeyChip({ label: '|', onTap: () => { this.cmdInput = `${this.cmdInput} | `; } })
           TerminalKeyChip({ label: '&&', onTap: () => { this.cmdInput = `${this.cmdInput} && `; } })
           if (this.host.mode === 'local') {
@@ -741,6 +822,9 @@ struct TerminalPage {
             label: '清屏',
             onTap: () => {
               this.clearTerminalScreen();
+              if (this.transport.shouldEchoCommand() && !this.echoBusy) {
+                this.printLocalPromptIfReady();
+              }
             }
           })
         }

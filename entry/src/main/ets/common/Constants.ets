@@ -102,7 +102,7 @@ export const LOCAL_QUICK_COMMANDS: string[] = [
   'ping 223.5.5.5',
   'dns github.com',
   'tls github.com:443',
-  'curl -I https://example.com',
+  'curl -Iv https://www.baidu.com',
   'scan 127.0.0.1 22,80,443,8080',
   'ifconfig',
   'sysinfo',

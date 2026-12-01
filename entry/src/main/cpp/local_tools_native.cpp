@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -67,17 +68,26 @@ void setPropInt64(napi_env env, napi_value obj, const char* key, int64_t val) {
     napi_set_named_property(env, obj, key, v);
 }
 
+void setPropDouble(napi_env env, napi_value obj, const char* key, double val) {
+    napi_value v = nullptr;
+    napi_create_double(env, val, &v);
+    napi_set_named_property(env, obj, key, v);
+}
+
 void setPropBool(napi_env env, napi_value obj, const char* key, bool val) {
     napi_value v = nullptr;
     napi_get_boolean(env, val, &v);
     napi_set_named_property(env, obj, key, v);
 }
 
-int64_t elapsedMsSince(const std::chrono::steady_clock::time_point& start) {
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+double elapsedMsDouble(const std::chrono::steady_clock::time_point& start) {
+    auto us = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - start
     ).count();
-    return ms < 0 ? 0 : ms;
+    if (us <= 0) {
+        return 0.0;
+    }
+    return std::round(static_cast<double>(us) / 10.0) / 100.0;
 }
 
 std::string sockaddrToIp(const struct sockaddr* sa) {
@@ -121,7 +131,7 @@ struct TcpAttemptResult {
     bool connected = false;
     bool refused = false;
     int lastErr = 0;
-    int64_t latencyMs = 0;
+    double latencyMs = 0.0;
     std::string resolvedIp;
     std::string banner;
 };
@@ -138,7 +148,7 @@ TcpAttemptResult probeTcpAddress(
     int fd = socket(rp->ai_family, SOCK_STREAM, rp->ai_protocol);
     if (fd < 0) {
         out.lastErr = errno;
-        out.latencyMs = elapsedMsSince(start);
+        out.latencyMs = elapsedMsDouble(start);
         return out;
     }
 
@@ -174,7 +184,7 @@ TcpAttemptResult probeTcpAddress(
         out.refused = (out.lastErr == ECONNREFUSED);
     }
 
-    out.latencyMs = elapsedMsSince(start);
+    out.latencyMs = elapsedMsDouble(start);
 
     if (out.connected && grabBanner) {
         struct pollfd rpfd {};
@@ -205,7 +215,7 @@ bool tryIcmpEcho(
     int timeoutMs,
     uint16_t seq,
     int& outTtl,
-    int64_t& outLatencyMs,
+    double& outLatencyMs,
     bool& outPermissionDenied,
     std::string& outError
 ) {
@@ -283,7 +293,7 @@ bool tryIcmpEcho(
     msg.msg_controllen = sizeof(ctrlBuf);
 
     ssize_t rlen = recvmsg(fd, &msg, 0);
-    outLatencyMs = elapsedMsSince(start);
+    outLatencyMs = elapsedMsDouble(start);
     close(fd);
 
     if (rlen < static_cast<ssize_t>(sizeof(struct icmphdr))) {
@@ -315,7 +325,7 @@ struct DnsJob {
     std::string canonicalName;
     std::vector<std::string> addresses;
     std::vector<std::string> families;
-    int64_t latencyMs = 0;
+    double latencyMs = 0.0;
     std::string error;
 };
 
@@ -336,7 +346,7 @@ void executeDnsWork(napi_env /*env*/, void* data) {
 
     struct addrinfo* res = nullptr;
     int rc = getaddrinfo(job->host.c_str(), nullptr, &hints, &res);
-    job->latencyMs = elapsedMsSince(start);
+    job->latencyMs = elapsedMsDouble(start);
     if (rc != 0 || res == nullptr) {
         job->ok = false;
         job->error = std::string("DNS 解析失败: ") + gai_strerror(rc);
@@ -370,7 +380,7 @@ void completeDnsWork(napi_env env, napi_status /*status*/, void* data) {
     setPropBool(env, obj, "ok", job->ok);
     setPropString(env, obj, "host", job->host);
     setPropString(env, obj, "canonicalName", job->canonicalName);
-    setPropInt64(env, obj, "latencyMs", job->latencyMs);
+    setPropDouble(env, obj, "latencyMs", job->latencyMs);
     setPropString(env, obj, "error", job->error);
 
     napi_value addrArr = nullptr;
@@ -405,7 +415,7 @@ struct PingJob {
     std::string resolvedIp;
     int usedPort = 0;
     int ttl = 0;
-    int64_t latencyMs = 0;
+    double latencyMs = 0.0;
     std::string error;
 };
 
@@ -450,7 +460,7 @@ void executePingWork(napi_env /*env*/, void* data) {
         bool permDenied = false;
         std::string icmpErr;
         int ttl = 0;
-        int64_t rtt = 0;
+        double rtt = 0.0;
         if (tryIcmpEcho(dst4, clampedTimeout, static_cast<uint16_t>(job->seq), ttl, rtt, permDenied, icmpErr)) {
             freeaddrinfo(icmpRes);
             job->ok = true;
@@ -516,7 +526,7 @@ void completePingWork(napi_env env, napi_status /*status*/, void* data) {
     setPropString(env, obj, "resolvedIp", job->resolvedIp);
     setPropInt64(env, obj, "port", job->usedPort);
     setPropInt64(env, obj, "ttl", job->ttl);
-    setPropInt64(env, obj, "latencyMs", job->latencyMs);
+    setPropDouble(env, obj, "latencyMs", job->latencyMs);
     setPropString(env, obj, "error", job->error);
     napi_resolve_deferred(env, job->deferred, obj);
     napi_delete_async_work(env, job->work);
@@ -525,7 +535,7 @@ void completePingWork(napi_env env, napi_status /*status*/, void* data) {
 struct ScanEntry {
     int port = 0;
     std::string status;
-    int64_t latencyMs = 0;
+    double latencyMs = 0.0;
     std::string banner;
 };
 
@@ -552,7 +562,7 @@ void scanPortBatch(
         int fd = -1;
         bool done = false;
         std::string status = "timeout";
-        int64_t latencyMs = 0;
+        double latencyMs = 0.0;
         std::string banner;
     };
 
@@ -587,11 +597,11 @@ void scanPortBatch(
         if (rc == 0) {
             item.done = true;
             item.status = "open";
-            item.latencyMs = elapsedMsSince(batchStart);
+            item.latencyMs = elapsedMsDouble(batchStart);
         } else if (errno != EINPROGRESS) {
             item.done = true;
             item.status = (errno == ECONNREFUSED) ? "closed" : "error";
-            item.latencyMs = elapsedMsSince(batchStart);
+            item.latencyMs = elapsedMsDouble(batchStart);
             close(fd);
             fd = -1;
         }
@@ -632,7 +642,7 @@ void scanPortBatch(
         if (pr == 0) {
             break;
         }
-        int64_t nowMs = elapsedMsSince(batchStart);
+        double nowMs = elapsedMsDouble(batchStart);
         for (size_t k = 0; k < pfds.size(); ++k) {
             if ((pfds[k].revents & (POLLOUT | POLLERR | POLLHUP)) == 0) {
                 continue;
@@ -729,7 +739,7 @@ void completeScanWork(napi_env env, napi_status /*status*/, void* data) {
         napi_create_object(env, &item);
         setPropInt64(env, item, "port", job->results[i].port);
         setPropString(env, item, "status", job->results[i].status);
-        setPropInt64(env, item, "latencyMs", job->results[i].latencyMs);
+        setPropDouble(env, item, "latencyMs", job->results[i].latencyMs);
         setPropString(env, item, "banner", job->results[i].banner);
         napi_set_element(env, arr, static_cast<uint32_t>(i), item);
     }

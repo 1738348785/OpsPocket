@@ -21,13 +21,18 @@ import {
 } from '../common/CalcUtils';
 import {
   applyTextPipelineStage,
+  formatLatencyMs,
   getPortServiceLabel,
+  isValidIpAddress,
   matchLocalAutocomplete,
+  netmaskToPrefix,
   normalizeSandboxPath,
+  ParsedCommandChainItem,
+  ParsedCommandList,
   ParsedCommandStage,
   ParsedPipeline,
   parsePortSpec,
-  parseShellPipeline
+  parseShellCommandList
 } from '../common/LocalShellParser';
 import { delayMs, formatBytes, formatErrorMessage, formatTimestamp } from '../common/Utils';
 import { HostDao } from '../database/HostDao';
@@ -226,36 +231,93 @@ export class LocalShellTransport implements ITerminalTransport {
       this.historyList = this.historyList.slice(-60);
     }
 
-    const pipeline: ParsedPipeline = parseShellPipeline(trimmed);
-    if (pipeline.error !== '') {
-      this.callbacks.onOutput(`${ANSI_RED}${pipeline.error}${ANSI_RESET}\n`);
+    const cmdList: ParsedCommandList = parseShellCommandList(trimmed);
+    if (cmdList.error !== '') {
+      this.callbacks.onOutput(`${ANSI_RED}${cmdList.error}${ANSI_RESET}\n`);
       return;
     }
-    if (pipeline.stages.length === 0) {
+    if (cmdList.items.length === 0) {
       return;
     }
 
+    for (let idx = 0; idx < cmdList.items.length; idx++) {
+      if (!this.connected || this.callbacks === null) {
+        break;
+      }
+      const item: ParsedCommandChainItem = cmdList.items[idx];
+      const ok: boolean = await this.executeParsedPipeline(item.pipeline);
+      if (item.nextOp === 'and' && !ok) {
+        break;
+      }
+    }
+  }
+
+  private didStageFail(cmd: string, output: string): boolean {
+    if (output.startsWith(ANSI_RED)) {
+      return true;
+    }
+    if (output.startsWith(`${cmd}: `) || output.startsWith('用法: ')) {
+      return true;
+    }
+    return false;
+  }
+
+  private async executeParsedPipeline(pipeline: ParsedPipeline): Promise<boolean> {
+    if (this.callbacks === null || !this.connected || pipeline.stages.length === 0) {
+      return false;
+    }
     const first: ParsedCommandStage = pipeline.stages[0];
     const hasPipelineOrRedirect: boolean = pipeline.stages.length > 1 || pipeline.redirectMode !== 'none';
 
-    // Streaming interactive commands (run asynchronously and abort on Ctrl+C)
-    if (!hasPipelineOrRedirect && (first.cmd === 'ping' || first.cmd === 'tcping')) {
-      await this.runStreamingPing(first.cmd, first.args);
-      return;
-    }
-    if (!hasPipelineOrRedirect && first.cmd === 'netcheck') {
-      await this.runStreamingNetCheck();
-      return;
+    if (!hasPipelineOrRedirect && first.cmd === 'clear') {
+      this.callbacks.onOutput('\x1b[2J\x1b[H');
+      return true;
     }
 
-    let output: string = await this.executeSingleStage(first, '');
-    for (let i = 1; i < pipeline.stages.length; i++) {
-      const stage: ParsedCommandStage = pipeline.stages[i];
-      const filtered: string | null = applyTextPipelineStage(output, stage.cmd, stage.args);
-      if (filtered !== null) {
-        output = filtered;
-      } else {
-        output = await this.executeSingleStage(stage, output);
+    // Streaming interactive commands (run asynchronously and abort on Ctrl+C)
+    if (!hasPipelineOrRedirect && (first.cmd === 'ping' || first.cmd === 'tcping')) {
+      this.callbacks.onStatusChange(true, `正在执行 ${first.cmd} (^C 可中断)...`);
+      try {
+        return await this.runStreamingPing(first.cmd, first.args);
+      } finally {
+        if (this.connected) {
+          this.callbacks?.onStatusChange(true, '本机网络终端已就绪');
+        }
+      }
+    }
+    if (!hasPipelineOrRedirect && first.cmd === 'netcheck') {
+      this.callbacks.onStatusChange(true, '正在执行网络体检 (^C 可中断)...');
+      try {
+        return await this.runStreamingNetCheck();
+      } finally {
+        if (this.connected) {
+          this.callbacks?.onStatusChange(true, '本机网络终端已就绪');
+        }
+      }
+    }
+
+    const isSlowNetCmd: boolean = first.cmd === 'scan' || first.cmd === 'nc' || first.cmd === 'curl' ||
+      first.cmd === 'http' || first.cmd === 'tls' || first.cmd === 'ssl' ||
+      first.cmd === 'dns' || first.cmd === 'dig' || first.cmd === 'nslookup' || first.cmd === 'probe';
+    if (isSlowNetCmd) {
+      this.callbacks.onStatusChange(true, `正在执行 ${first.cmd}...`);
+    }
+
+    let output: string = '';
+    try {
+      output = await this.executeSingleStage(first, '');
+      for (let i = 1; i < pipeline.stages.length; i++) {
+        const stage: ParsedCommandStage = pipeline.stages[i];
+        const filtered: string | null = applyTextPipelineStage(output, stage.cmd, stage.args);
+        if (filtered !== null) {
+          output = filtered;
+        } else {
+          output = await this.executeSingleStage(stage, output);
+        }
+      }
+    } finally {
+      if (isSlowNetCmd && this.connected) {
+        this.callbacks?.onStatusChange(true, '本机网络终端已就绪');
       }
     }
 
@@ -267,18 +329,20 @@ export class LocalShellTransport implements ITerminalTransport {
       );
       if (writeErr !== '') {
         this.callbacks.onOutput(`${ANSI_RED}${writeErr}${ANSI_RESET}\n`);
+        return false;
       }
-      return;
+      return true;
     }
 
     if (output !== '') {
       this.callbacks.onOutput(output.endsWith('\n') ? output : `${output}\n`);
     }
+    return !this.didStageFail(first.cmd, output);
   }
 
-  private async runStreamingPing(cmdName: string, args: string[]): Promise<void> {
+  private async runStreamingPing(cmdName: string, args: string[]): Promise<boolean> {
     if (this.callbacks === null) {
-      return;
+      return false;
     }
     let hostArg: string = '';
     let port: number = cmdName === 'tcping' ? 443 : 0;
@@ -340,7 +404,7 @@ export class LocalShellTransport implements ITerminalTransport {
         ? '用法: tcping <host> [port] [-c count] [-W timeoutMs]'
         : '用法: ping <host> [-c count] [-p port] [-t 持续至^C]';
       this.callbacks.onOutput(`${usage}\n`);
-      return;
+      return false;
     }
 
     const token: number = ++this.activeTaskToken;
@@ -369,7 +433,13 @@ export class LocalShellTransport implements ITerminalTransport {
           this.callbacks.onOutput(
             `${ANSI_CYAN}PING ${hostArg} (${ipDesc})${ANSI_RESET} [${res.usedProtocol || (port > 0 ? `TCP:${port}` : 'AUTO')}]\n`
           );
+          if (res.usedProtocol.includes('ICMP受限回退')) {
+            this.callbacks.onOutput(
+              `${ANSI_GRAY}(系统禁用无特权 ICMP，已自动采用 TCP 握手 RTT 探活)${ANSI_RESET}\n`
+            );
+          }
         }
+        const latStr: string = formatLatencyMs(res.latencyMs);
         if (res.ok) {
           received += 1;
           minMs = Math.min(minMs, res.latencyMs);
@@ -378,7 +448,7 @@ export class LocalShellTransport implements ITerminalTransport {
           const ttlPart: string = res.ttl > 0 ? ` ttl=${res.ttl}` : '';
           const portPart: string = res.port > 0 ? `:${res.port}` : '';
           this.callbacks.onOutput(
-            `Reply from ${res.resolvedIp || hostArg}${portPart}: seq=${seq} proto=${res.usedProtocol}${ttlPart} time=${ANSI_GREEN}${res.latencyMs} ms${ANSI_RESET}\n`
+            `Reply ${res.resolvedIp || hostArg}${portPart}: seq=${seq}${ttlPart} time=${ANSI_GREEN}${latStr}${ANSI_RESET}\n`
           );
         } else {
           const detail: string = res.error !== '' ? res.error : 'Request timeout';
@@ -388,11 +458,11 @@ export class LocalShellTransport implements ITerminalTransport {
             maxMs = Math.max(maxMs, res.latencyMs);
             sumMs += res.latencyMs;
             this.callbacks.onOutput(
-              `Probe ${res.resolvedIp || hostArg}: seq=${seq} ${res.usedProtocol} time=${ANSI_YELLOW}${res.latencyMs} ms${ANSI_RESET}\n`
+              `Probe ${res.resolvedIp || hostArg}: seq=${seq} ${res.usedProtocol} time=${ANSI_YELLOW}${latStr}${ANSI_RESET}\n`
             );
           } else {
             this.callbacks.onOutput(
-              `${ANSI_RED}No reply${ANSI_RESET} from ${res.resolvedIp || hostArg}: seq=${seq} (${detail})\n`
+              `${ANSI_RED}Timeout${ANSI_RESET} ${res.resolvedIp || hostArg}: seq=${seq} (${detail})\n`
             );
           }
         }
@@ -406,64 +476,112 @@ export class LocalShellTransport implements ITerminalTransport {
       }
     }
 
+    const cancelled: boolean = this.activeTaskToken !== token;
     if (transmitted > 0 && this.connected) {
       const lossPct: string = (((transmitted - received) * 100) / transmitted).toFixed(1);
       let rttLine: string = '';
       if (received > 0) {
-        const avg: string = (sumMs / received).toFixed(1);
-        rttLine = `\nrtt min/avg/max = ${minMs}/${avg}/${maxMs} ms`;
+        const avgStr: string = formatLatencyMs(sumMs / received);
+        rttLine = `\nrtt min/avg/max = ${formatLatencyMs(minMs)} / ${avgStr} / ${formatLatencyMs(maxMs)}`;
       }
       this.callbacks.onOutput(
         `--- ${hostArg} ping statistics ---\n` +
-        `${transmitted} probes transmitted, ${received} received, ${lossPct}% loss${rttLine}\n`
+        `${transmitted} transmitted, ${received} received, ${lossPct}% loss${rttLine}\n`
       );
     }
+    return !cancelled && received > 0;
   }
 
-  private async runStreamingNetCheck(): Promise<void> {
+  private async runStreamingNetCheck(): Promise<boolean> {
     if (this.callbacks === null) {
-      return;
+      return false;
     }
     const token: number = ++this.activeTaskToken;
     this.runningTask = true;
     try {
-      this.callbacks.onOutput(`${ANSI_CYAN}=== 本机网络诊断体检 (Live) ===${ANSI_RESET}\n`);
-      const netSummary: string = await this.formatIfconfigSummary(false);
+      this.callbacks.onOutput(`${ANSI_CYAN}=== 本机网络体检 (Live) ===${ANSI_RESET}\n`);
+      const netSummary: string = await this.formatIfconfigSummary('netcheck');
       if (this.activeTaskToken !== token || !this.connected) {
-        return;
+        return false;
       }
       this.callbacks.onOutput(`${netSummary}\n`);
 
-      this.callbacks.onOutput(`${ANSI_CYAN}[1/3] DNS 解析检测 (www.baidu.com)...${ANSI_RESET}\n`);
+      const dnsServers: string[] = await this.queryActiveDnsServers();
+      const sysDnsIp: string = dnsServers.length > 0 ? dnsServers[0] : '';
+
+      this.callbacks.onOutput(`${ANSI_CYAN}[1/3] DNS 解析 (www.baidu.com)${ANSI_RESET}\n`);
       const dnsRes: LocalDnsResult = await sshNative.localDnsResolve('www.baidu.com', 'all');
       if (this.activeTaskToken !== token || !this.connected) {
-        return;
+        return false;
       }
       this.callbacks.onOutput(
         dnsRes.ok
-          ? `  ${ANSI_GREEN}OK${ANSI_RESET} -> ${dnsRes.addresses.slice(0, 4).join(', ')} (${dnsRes.latencyMs} ms)\n`
-          : `  ${ANSI_RED}FAIL${ANSI_RESET} -> ${dnsRes.error}\n`
+          ? `  ${ANSI_GREEN}OK${ANSI_RESET} ${dnsRes.addresses.slice(0, 3).join(', ')} (${formatLatencyMs(dnsRes.latencyMs)})\n`
+          : `  ${ANSI_RED}FAIL${ANSI_RESET} ${dnsRes.error}\n`
       );
 
-      this.callbacks.onOutput(`${ANSI_CYAN}[2/3] 阿里公共 DNS 223.5.5.5:53 连通性...${ANSI_RESET}\n`);
-      const pRes: LocalPingResult = await sshNative.localPingOnce('223.5.5.5', 53, 2000, 1);
-      if (this.activeTaskToken !== token || !this.connected) {
-        return;
+      this.callbacks.onOutput(`${ANSI_CYAN}[2/3] 并发端口连通 (DNS & 公网 443)${ANSI_RESET}\n`);
+      const pubTargetIp: string = dnsRes.ok && dnsRes.addresses.length > 0 ? dnsRes.addresses[0] : '223.5.5.5';
+      const pubTargetPort: number = dnsRes.ok && dnsRes.addresses.length > 0 ? 443 : 53;
+      const probePromises: Promise<LocalPingResult>[] = [
+        sshNative.localPingOnce('223.5.5.5', 53, 1200, 1),
+        sshNative.localPingOnce(pubTargetIp, pubTargetPort, 1200, 1)
+      ];
+      if (sysDnsIp !== '' && sysDnsIp !== '223.5.5.5') {
+        probePromises.unshift(sshNative.localPingOnce(sysDnsIp, 53, 1000, 1));
       }
+      const probeResults: LocalPingResult[] = await Promise.all(probePromises);
+      if (this.activeTaskToken !== token || !this.connected) {
+        return false;
+      }
+
+      let offset: number = 0;
+      if (sysDnsIp !== '' && sysDnsIp !== '223.5.5.5') {
+        const sysRes: LocalPingResult = probeResults[0];
+        offset = 1;
+        this.callbacks.onOutput(
+          sysRes.ok
+            ? `  ${ANSI_GREEN}OK${ANSI_RESET} 本地DNS ${sysDnsIp}:53 (${formatLatencyMs(sysRes.latencyMs)})\n`
+            : `  ${ANSI_YELLOW}WARN${ANSI_RESET} 本地DNS ${sysDnsIp}:53 (${sysRes.error})\n`
+        );
+      }
+      const aliRes: LocalPingResult = probeResults[offset];
+      const pubWebRes: LocalPingResult = probeResults[offset + 1];
       this.callbacks.onOutput(
-        pRes.ok
-          ? `  ${ANSI_GREEN}OK${ANSI_RESET} -> TCP 223.5.5.5:53 RTT=${pRes.latencyMs} ms\n`
-          : `  ${ANSI_RED}FAIL${ANSI_RESET} -> ${pRes.error}\n`
+        aliRes.ok
+          ? `  ${ANSI_GREEN}OK${ANSI_RESET} 223.5.5.5:53 (${formatLatencyMs(aliRes.latencyMs)})\n`
+          : `  ${ANSI_YELLOW}WARN${ANSI_RESET} 223.5.5.5:53 (${aliRes.error})\n`
+      );
+      this.callbacks.onOutput(
+        pubWebRes.ok
+          ? `  ${ANSI_GREEN}OK${ANSI_RESET} ${pubTargetIp}:${pubTargetPort} (${formatLatencyMs(pubWebRes.latencyMs)})\n`
+          : `  ${ANSI_RED}FAIL${ANSI_RESET} ${pubTargetIp}:${pubTargetPort} (${pubWebRes.error})\n`
       );
 
-      this.callbacks.onOutput(`${ANSI_CYAN}[3/3] HTTPS TLS 握手与 HTTP 存活 (https://www.baidu.com)...${ANSI_RESET}\n`);
-      const curlCap: HttpCurlCapture = await this.executeCurl(['-I', 'https://www.baidu.com']);
+      this.callbacks.onOutput(`${ANSI_CYAN}[3/3] HTTPS 存活 (baidu.com)${ANSI_RESET}\n`);
+      const curlCap: HttpCurlCapture = await this.executeCurl(['-I', '-v', 'https://www.baidu.com']);
       if (this.activeTaskToken !== token || !this.connected) {
-        return;
+        return false;
       }
-      const firstLine: string = curlCap.text.split('\n')[0] || curlCap.text;
-      this.callbacks.onOutput(`  ${firstLine}\n`);
-      this.callbacks.onOutput(`${ANSI_GREEN}=== 体检完成 ===${ANSI_RESET}\n`);
+      const curlLines: string[] = curlCap.text.split('\n');
+      const statusSummary: string = curlLines[0] || curlCap.text;
+      const timingLine: string = curlLines.find((l: string) => l.includes('Timing:')) ?? '';
+      this.callbacks.onOutput(`  ${statusSummary}\n`);
+      if (timingLine !== '') {
+        this.callbacks.onOutput(`  ${timingLine}\n`);
+      }
+
+      const httpOk: boolean = !curlCap.text.includes('curl 失败');
+      let verdict: string = `${ANSI_RED}网络异常：DNS/HTTPS 均不可达，请检查设备网络${ANSI_RESET}`;
+      if (dnsRes.ok && httpOk) {
+        verdict = aliRes.ok
+          ? `${ANSI_GREEN}结论: DNS 解析与公网 TCP/HTTPS 链路全部正常${ANSI_RESET}`
+          : `${ANSI_GREEN}结论: 公网 DNS 与 HTTPS 正常${ANSI_GRAY} (外部 53 端口被本地网络/模拟器过滤)${ANSI_RESET}`;
+      } else if (dnsRes.ok && !httpOk) {
+        verdict = `${ANSI_YELLOW}结论: DNS 解析正常，但 HTTPS 请求失败（检查代理或 TLS 拦截）${ANSI_RESET}`;
+      }
+      this.callbacks.onOutput(`${verdict}\n`);
+      return dnsRes.ok && httpOk;
     } finally {
       if (this.activeTaskToken === token) {
         this.runningTask = false;
@@ -488,7 +606,7 @@ export class LocalShellTransport implements ITerminalTransport {
         }
         const r: LocalPingResult = await sshNative.localPingOnce(host, port, 2000, 1);
         return r.ok
-          ? `Reply from ${r.resolvedIp || host}: proto=${r.usedProtocol} time=${r.latencyMs} ms`
+          ? `Reply from ${r.resolvedIp || host}: proto=${r.usedProtocol} time=${formatLatencyMs(r.latencyMs)}`
           : `Failed ${host}: ${r.error}`;
       }
       case 'dns':
@@ -513,9 +631,9 @@ export class LocalShellTransport implements ITerminalTransport {
       case 'ifconfig':
       case 'ip':
       case 'netstat':
-        return await this.formatIfconfigSummary(cmd === 'ip' || args.includes('-a'));
+        return await this.formatIfconfigSummary(args.includes('-a') || args.includes('all') ? 'all' : 'summary');
       case 'netcheck':
-        return await this.formatIfconfigSummary(true);
+        return await this.formatIfconfigSummary('netcheck');
       case 'sysinfo':
       case 'uname':
       case 'df':
@@ -620,7 +738,7 @@ export class LocalShellTransport implements ITerminalTransport {
     const activeDns: string[] = await this.queryActiveDnsServers();
     const res: LocalDnsResult = await sshNative.localDnsResolve(host, family);
     if (!res.ok) {
-      return `${ANSI_RED}${res.error}${ANSI_RESET} (耗时 ${res.latencyMs} ms)`;
+      return `${ANSI_RED}${res.error}${ANSI_RESET} (耗时 ${formatLatencyMs(res.latencyMs)})`;
     }
     const out: string[] = [];
     out.push(`${ANSI_CYAN};; DNS Query:${ANSI_RESET} ${res.host} (${family.toUpperCase()})`);
@@ -634,7 +752,7 @@ export class LocalShellTransport implements ITerminalTransport {
       const recType: string = i < res.families.length ? res.families[i] : 'A';
       out.push(`  ${res.host}  IN  ${recType.padEnd(4, ' ')}  ${ANSI_GREEN}${res.addresses[i]}${ANSI_RESET}`);
     }
-    out.push(`${ANSI_GRAY};; Query time: ${res.latencyMs} msec (${res.addresses.length} record(s))${ANSI_RESET}`);
+    out.push(`${ANSI_GRAY};; Query time: ${formatLatencyMs(res.latencyMs)} (${res.addresses.length} record(s))${ANSI_RESET}`);
     return out.join('\n');
   }
 
@@ -692,7 +810,7 @@ export class LocalShellTransport implements ITerminalTransport {
       const svcCol: string = getPortServiceLabel(row.port).padEnd(11, ' ');
       const stColor: string = row.status === 'open' ? ANSI_GREEN : (row.status === 'closed' ? ANSI_GRAY : ANSI_YELLOW);
       const stCol: string = `${stColor}${row.status.toUpperCase().padEnd(9, ' ')}${ANSI_RESET}`;
-      const rttCol: string = `${row.latencyMs}ms`.padEnd(8, ' ');
+      const rttCol: string = formatLatencyMs(row.latencyMs).padEnd(9, ' ');
       lines.push(`${pCol} ${svcCol} ${stCol} ${rttCol} ${row.banner}`);
     }
     if (res.results.length > 25) {
@@ -708,6 +826,7 @@ export class LocalShellTransport implements ITerminalTransport {
     let method: string = 'GET';
     let headOnly: boolean = false;
     let includeHeaders: boolean = false;
+    let verboseTiming: boolean = false;
     let bodyData: string = '';
     let saveTarget: string = '';
     const customHeaders: Record<string, string> = {
@@ -721,6 +840,8 @@ export class LocalShellTransport implements ITerminalTransport {
         method = 'HEAD';
       } else if (a === '-i') {
         includeHeaders = true;
+      } else if (a === '-v' || a === '--verbose') {
+        verboseTiming = true;
       } else if (a === '-X' && i + 1 < args.length) {
         method = args[i + 1].toUpperCase();
         i += 1;
@@ -747,7 +868,7 @@ export class LocalShellTransport implements ITerminalTransport {
 
     if (url === '') {
       return {
-        text: '用法: curl [-I|-i] [-X METHOD] [-H "K: V"] [-d body] [-o file] <url>',
+        text: '用法: curl [-I|-i|-v] [-X METHOD] [-H "K: V"] [-d body] [-o file] <url>',
         bodyText: '',
         saveTarget: ''
       };
@@ -785,7 +906,24 @@ export class LocalShellTransport implements ITerminalTransport {
       const statusColor: string = resp.responseCode < 400 ? ANSI_GREEN : ANSI_RED;
       lines.push(`${statusColor}HTTP ${resp.responseCode}${ANSI_RESET} ${method} ${url} (${rtt} ms)`);
 
-      if (headOnly || includeHeaders) {
+      if (verboseTiming && resp.performanceTiming !== undefined) {
+        const pt: http.PerformanceTiming = resp.performanceTiming;
+        const dnsDur: number = Math.max(0, pt.dnsTiming);
+        const tcpDur: number = pt.tcpTiming > dnsDur ? pt.tcpTiming - dnsDur : 0;
+        const tlsDur: number = pt.tlsTiming > pt.tcpTiming ? pt.tlsTiming - pt.tcpTiming : 0;
+        const ttfb: number = pt.firstReceiveTiming > 0 ? pt.firstReceiveTiming : rtt;
+        const parts: string[] = [
+          `DNS ${formatLatencyMs(dnsDur)}`,
+          `TCP ${formatLatencyMs(tcpDur)}`
+        ];
+        if (url.startsWith('https://') && tlsDur > 0) {
+          parts.push(`TLS ${formatLatencyMs(tlsDur)}`);
+        }
+        parts.push(`TTFB ${formatLatencyMs(ttfb)}`);
+        lines.push(`${ANSI_GRAY}* Timing: ${parts.join(' | ')}${ANSI_RESET}`);
+      }
+
+      if (headOnly || includeHeaders || (verboseTiming && !headOnly)) {
         const hdrObj: Record<string, Object> = resp.header as Record<string, Object>;
         const keys: string[] = Object.keys(hdrObj);
         for (let i = 0; i < keys.length; i++) {
@@ -911,8 +1049,9 @@ export class LocalShellTransport implements ITerminalTransport {
       const props: connection.ConnectionProperties = await connection.getConnectionProperties(netHandle);
       const servers: string[] = [];
       for (let i = 0; i < props.dnses.length; i++) {
-        if (props.dnses[i].address !== '') {
-          servers.push(props.dnses[i].address);
+        const candidate: string = props.dnses[i].address.trim();
+        if (isValidIpAddress(candidate) && !servers.includes(candidate)) {
+          servers.push(candidate);
         }
       }
       return servers;
@@ -937,13 +1076,15 @@ export class LocalShellTransport implements ITerminalTransport {
     return `Net(${bear})`;
   }
 
-  private async formatIfconfigSummary(verbose: boolean): Promise<string> {
+  private async formatIfconfigSummary(mode: 'netcheck' | 'summary' | 'all'): Promise<string> {
     const out: string[] = [];
+    let activeNetCount: number = 0;
     try {
       const nets: connection.NetHandle[] = await connection.getAllNets();
       const defaultNet: connection.NetHandle = await connection.getDefaultNet();
+      activeNetCount = nets.length;
       if (nets.length > 0) {
-        out.push(`${ANSI_CYAN}[HarmonyOS Active Networks (${nets.length})]${ANSI_RESET}`);
+        out.push(`${ANSI_CYAN}[Active Networks (${nets.length})]${ANSI_RESET}`);
         for (let i = 0; i < nets.length; i++) {
           const nh: connection.NetHandle = nets[i];
           const isDef: string = nh.netId === defaultNet.netId ? ' *default' : '';
@@ -951,26 +1092,44 @@ export class LocalShellTransport implements ITerminalTransport {
             const props: connection.ConnectionProperties = await connection.getConnectionProperties(nh);
             const caps: connection.NetCapabilities = await connection.getNetCapabilities(nh);
             const bears: string = caps.bearerTypes.map((b: connection.NetBearType) => this.describeBearerType(b)).join('/');
-            const addrs: string = props.linkAddresses.map((la: connection.LinkAddress) => `${la.address.address}/${la.prefixLength}`).join(', ');
-            const dnsList: string = props.dnses.map((d: connection.NetAddress) => d.address).filter((s: string) => s !== '').join(', ');
-            const gwList: string[] = [];
-            for (let r = 0; r < props.routes.length; r++) {
-              if (props.routes[r].isDefaultRoute && props.routes[r].hasGateway && props.routes[r].gateway.address !== '') {
-                gwList.push(props.routes[r].gateway.address);
+            const validAddrs: string[] = [];
+            for (let a = 0; a < props.linkAddresses.length; a++) {
+              const la: connection.LinkAddress = props.linkAddresses[a];
+              if (isValidIpAddress(la.address.address)) {
+                if (mode === 'netcheck' && la.address.address.toLowerCase().startsWith('fe80:')) {
+                  continue;
+                }
+                validAddrs.push(`${la.address.address}/${la.prefixLength}`);
               }
             }
-            out.push(`  netId=${nh.netId}${isDef} [${bears}] iface=${props.interfaceName || '-'} mtu=${props.mtu}`);
-            if (addrs !== '') {
-              out.push(`    addr: ${addrs}`);
+            const validDns: string[] = [];
+            for (let d = 0; d < props.dnses.length; d++) {
+              const dnsAddr: string = props.dnses[d].address.trim();
+              if (isValidIpAddress(dnsAddr) && !validDns.includes(dnsAddr)) {
+                validDns.push(dnsAddr);
+              }
+            }
+            const gwList: string[] = [];
+            for (let r = 0; r < props.routes.length; r++) {
+              const gwAddr: string = props.routes[r].gateway.address.trim();
+              if (props.routes[r].isDefaultRoute && props.routes[r].hasGateway && isValidIpAddress(gwAddr)) {
+                if (!gwList.includes(gwAddr)) {
+                  gwList.push(gwAddr);
+                }
+              }
+            }
+            out.push(`  #${nh.netId}${isDef} [${bears}] ${props.interfaceName || '-'} mtu=${props.mtu}`);
+            if (validAddrs.length > 0) {
+              out.push(`    ip : ${validAddrs.join(', ')}`);
             }
             if (gwList.length > 0) {
-              out.push(`    gw  : ${gwList.join(', ')}`);
+              out.push(`    gw : ${gwList.join(', ')}`);
             }
-            if (dnsList !== '') {
-              out.push(`    dns : ${dnsList}`);
+            if (validDns.length > 0) {
+              out.push(`    dns: ${validDns.join(', ')}`);
             }
           } catch (_netErr) {
-            out.push(`  netId=${nh.netId}${isDef}`);
+            out.push(`  #${nh.netId}${isDef}`);
           }
         }
       }
@@ -978,26 +1137,55 @@ export class LocalShellTransport implements ITerminalTransport {
       out.push(`${ANSI_YELLOW}NetManager unavailable: ${formatErrorMessage(err, 'no active net')}${ANSI_RESET}`);
     }
 
-    const ifaces: LocalNetInterface[] = sshNative.localNetworkInterfaces();
-    if (ifaces.length > 0) {
-      out.push(`${ANSI_CYAN}[POSIX Interfaces (getifaddrs)]${ANSI_RESET}`);
+    const needPosix: boolean = mode !== 'netcheck' || activeNetCount === 0;
+    if (needPosix) {
+      const ifaces: LocalNetInterface[] = sshNative.localNetworkInterfaces();
+      const groupedNames: string[] = [];
+      const groupedLines: Map<string, string[]> = new Map<string, string[]>();
+      const groupedFlags: Map<string, string> = new Map<string, string>();
+
       for (let i = 0; i < ifaces.length; i++) {
         const iface: LocalNetInterface = ifaces[i];
-        if (!verbose && iface.loopback && iface.family === 'IPv6') {
-          continue;
+        const lowerAddr: string = iface.address.toLowerCase();
+        if (mode !== 'all') {
+          if (iface.loopback && iface.family === 'IPv6') {
+            continue;
+          }
+          if (iface.family === 'IPv6' && (lowerAddr.startsWith('fe80:') || lowerAddr.startsWith('fec0:'))) {
+            continue;
+          }
         }
-        const flags: string[] = [];
-        if (iface.up) {
-          flags.push('UP');
+        if (!groupedLines.has(iface.name)) {
+          groupedNames.push(iface.name);
+          groupedLines.set(iface.name, []);
+          const flags: string[] = [];
+          if (iface.up) {
+            flags.push('UP');
+          }
+          if (iface.running) {
+            flags.push('RUNNING');
+          }
+          if (iface.loopback) {
+            flags.push('LOOP');
+          }
+          groupedFlags.set(iface.name, flags.join(','));
         }
-        if (iface.running) {
-          flags.push('RUNNING');
+        const prefix: string = netmaskToPrefix(iface.netmask, iface.family);
+        groupedLines.get(iface.name)?.push(`    ${iface.family} ${iface.address}${prefix}`);
+      }
+
+      if (groupedNames.length > 0) {
+        const hint: string = mode === 'summary' ? ` ${ANSI_GRAY}(ifconfig -a 查看全量 IPv6)${ANSI_RESET}` : '';
+        out.push(`${ANSI_CYAN}[Interfaces]${ANSI_RESET}${hint}`);
+        for (let i = 0; i < groupedNames.length; i++) {
+          const name: string = groupedNames[i];
+          const flagText: string = groupedFlags.get(name) ?? '';
+          out.push(`  ${ANSI_GREEN}${name}${ANSI_RESET} <${flagText}>`);
+          const addrLines: string[] = groupedLines.get(name) ?? [];
+          for (let j = 0; j < addrLines.length; j++) {
+            out.push(addrLines[j]);
+          }
         }
-        if (iface.loopback) {
-          flags.push('LOOPBACK');
-        }
-        const maskStr: string = iface.netmask !== '' ? ` mask ${iface.netmask}` : '';
-        out.push(`  ${iface.name.padEnd(10, ' ')} ${iface.family.padEnd(5, ' ')} ${iface.address}${maskStr} <${flags.join(',')}>`);
       }
     }
     return out.length > 0 ? out.join('\n') : '未获取到活动网络接口';
@@ -1598,7 +1786,7 @@ export class LocalShellTransport implements ITerminalTransport {
         '  tcping <host> [port] [-c N]     指定端口 TCP 三次握手测延迟',
         '  dns <domain> [A|AAAA|ALL]       真实 DNS 查询（含 dig / nslookup 别名）',
         '  scan <host> [top|22,80|8000-8020]  并发 TCP 端口扫描与 Banner 探测',
-        '  curl [-I|-i] [-X METHOD] [-d body] [-o file] <url>  HTTP 请求调试',
+        '  curl [-I|-i|-v] [-X METHOD] [-d body] [-o file] <url>  HTTP 请求调试 (-v 含阶段耗时)',
         '  tls <host[:port]>               查看对端 TLS 版本、套件与 OpenSSL X.509 证书',
         '  ifconfig [-a]                   查看网卡与 HarmonyOS 活跃网络/网关/DNS',
         '  netcheck                        一键全链路网络体检'
@@ -1610,7 +1798,7 @@ export class LocalShellTransport implements ITerminalTransport {
       `${ANSI_GREEN}设备与运维${ANSI_RESET}: sysinfo, uname, df, date, ts, cidr, chmod, cron, base64, hash, uuid`,
       `${ANSI_GREEN}资产联动${ANSI_RESET} : hosts, probe <主机名/ID>, known_hosts [list|rm|clear]`,
       `${ANSI_GREEN}本地文件${ANSI_RESET} : pwd, cd, ls, cat, head, tail, grep, wc, sort, uniq, mkdir, touch, rm, cp, mv, stat, find, echo`,
-      `${ANSI_GRAY}支持引号、| 管道（如 scan 127.0.0.1 | grep OPEN）与 > / >> 文件重定向；Tab 自动补全，Ctrl+C 中断任务${ANSI_RESET}`
+      `${ANSI_GRAY}支持 && / ; 串联、| 管道（如 scan 127.0.0.1 | grep OPEN）与 > / >> 重定向；Tab 补全，^C 中断任务${ANSI_RESET}`
     ].join('\n');
   }
 

@@ -1,4 +1,5 @@
 export type RedirectMode = 'none' | 'overwrite' | 'append';
+export type ChainOp = 'none' | 'and' | 'semi';
 
 export interface ParsedCommandStage {
   cmd: string;
@@ -9,6 +10,16 @@ export interface ParsedPipeline {
   stages: ParsedCommandStage[];
   redirectMode: RedirectMode;
   redirectTarget: string;
+  error: string;
+}
+
+export interface ParsedCommandChainItem {
+  pipeline: ParsedPipeline;
+  nextOp: ChainOp;
+}
+
+export interface ParsedCommandList {
+  items: ParsedCommandChainItem[];
   error: string;
 }
 
@@ -138,6 +149,29 @@ function tokenizeShellLine(line: string): RawToken[] | string {
       continue;
     }
 
+    if (ch === ';') {
+      if (hasToken) {
+        tokens.push({ text: cur, quoted: curQuoted });
+        cur = '';
+        hasToken = false;
+        curQuoted = false;
+      }
+      tokens.push({ text: ';', quoted: false });
+      continue;
+    }
+
+    if (ch === '&' && i + 1 < line.length && line.charAt(i + 1) === '&') {
+      if (hasToken) {
+        tokens.push({ text: cur, quoted: curQuoted });
+        cur = '';
+        hasToken = false;
+        curQuoted = false;
+      }
+      tokens.push({ text: '&&', quoted: false });
+      i += 1;
+      continue;
+    }
+
     if (ch === '>') {
       if (hasToken) {
         tokens.push({ text: cur, quoted: curQuoted });
@@ -167,17 +201,8 @@ function tokenizeShellLine(line: string): RawToken[] | string {
   return tokens;
 }
 
-export function parseShellPipeline(rawLine: string): ParsedPipeline {
-  const tokenized: RawToken[] | string = tokenizeShellLine(rawLine.trim());
-  if (typeof tokenized === 'string') {
-    return {
-      stages: [],
-      redirectMode: 'none',
-      redirectTarget: '',
-      error: tokenized
-    };
-  }
-  if (tokenized.length === 0) {
+function parsePipelineTokens(tokens: RawToken[]): ParsedPipeline {
+  if (tokens.length === 0) {
     return {
       stages: [],
       redirectMode: 'none',
@@ -190,10 +215,10 @@ export function parseShellPipeline(rawLine: string): ParsedPipeline {
   let redirectTarget: string = '';
   const bodyTokens: RawToken[] = [];
 
-  for (let i = 0; i < tokenized.length; i++) {
-    const tok: RawToken = tokenized[i];
+  for (let i = 0; i < tokens.length; i++) {
+    const tok: RawToken = tokens[i];
     if (!tok.quoted && (tok.text === '>' || tok.text === '>>')) {
-      if (i + 1 >= tokenized.length || (!tokenized[i + 1].quoted && (tokenized[i + 1].text === '|' || tokenized[i + 1].text === '>' || tokenized[i + 1].text === '>>'))) {
+      if (i + 1 >= tokens.length || (!tokens[i + 1].quoted && (tokens[i + 1].text === '|' || tokens[i + 1].text === '>' || tokens[i + 1].text === '>>'))) {
         return {
           stages: [],
           redirectMode: 'none',
@@ -202,7 +227,7 @@ export function parseShellPipeline(rawLine: string): ParsedPipeline {
         };
       }
       redirectMode = tok.text === '>>' ? 'append' : 'overwrite';
-      redirectTarget = tokenized[i + 1].text;
+      redirectTarget = tokens[i + 1].text;
       i += 1;
       continue;
     }
@@ -245,6 +270,70 @@ export function parseShellPipeline(rawLine: string): ParsedPipeline {
     redirectTarget: redirectTarget,
     error: ''
   };
+}
+
+export function parseShellPipeline(rawLine: string): ParsedPipeline {
+  const tokenized: RawToken[] | string = tokenizeShellLine(rawLine.trim());
+  if (typeof tokenized === 'string') {
+    return {
+      stages: [],
+      redirectMode: 'none',
+      redirectTarget: '',
+      error: tokenized
+    };
+  }
+  return parsePipelineTokens(tokenized);
+}
+
+export function parseShellCommandList(rawLine: string): ParsedCommandList {
+  const tokenized: RawToken[] | string = tokenizeShellLine(rawLine.trim());
+  if (typeof tokenized === 'string') {
+    return { items: [], error: tokenized };
+  }
+  if (tokenized.length === 0) {
+    return { items: [], error: '' };
+  }
+
+  const items: ParsedCommandChainItem[] = [];
+  let chunk: RawToken[] = [];
+  for (let i = 0; i < tokenized.length; i++) {
+    const tok: RawToken = tokenized[i];
+    if (!tok.quoted && (tok.text === '&&' || tok.text === ';')) {
+      const op: ChainOp = tok.text === '&&' ? 'and' : 'semi';
+      if (chunk.length === 0) {
+        return {
+          items: [],
+          error: `语法错误：${tok.text} 前缺少命令`
+        };
+      }
+      const parsed: ParsedPipeline = parsePipelineTokens(chunk);
+      if (parsed.error !== '') {
+        return { items: [], error: parsed.error };
+      }
+      items.push({ pipeline: parsed, nextOp: op });
+      chunk = [];
+      continue;
+    }
+    chunk.push(tok);
+  }
+
+  if (chunk.length === 0) {
+    const lastOp: ChainOp = items.length > 0 ? items[items.length - 1].nextOp : 'none';
+    if (lastOp === 'and') {
+      return { items: [], error: '语法错误：&& 末尾缺少命令' };
+    }
+    if (items.length > 0) {
+      items[items.length - 1].nextOp = 'none';
+    }
+    return { items: items, error: '' };
+  }
+
+  const tailParsed: ParsedPipeline = parsePipelineTokens(chunk);
+  if (tailParsed.error !== '') {
+    return { items: [], error: tailParsed.error };
+  }
+  items.push({ pipeline: tailParsed, nextOp: 'none' });
+  return { items: items, error: '' };
 }
 
 export function normalizeSandboxPath(cwd: string, rawTarget: string): string {
@@ -475,4 +564,96 @@ export function matchLocalAutocomplete(prefix: string, dirEntries: string[]): st
     return `${basePrefix}${fileHits[0]}`;
   }
   return prefix;
+}
+
+export function isValidIpAddress(rawAddr: string): boolean {
+  const addr: string = rawAddr.trim();
+  if (addr === '' || addr === '*' || addr === '::' || addr === '0.0.0.0') {
+    return false;
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(addr)) {
+    const parts: string[] = addr.split('.');
+    for (let i = 0; i < 4; i++) {
+      const n: number = parseInt(parts[i], 10);
+      if (isNaN(n) || n < 0 || n > 255) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const cleanV6: string = addr.includes('%') ? addr.split('%')[0] : addr;
+  return cleanV6.includes(':') && /^[0-9a-fA-F:]+$/.test(cleanV6);
+}
+
+export function netmaskToPrefix(netmask: string, family: string): string {
+  const clean: string = netmask.trim();
+  if (clean === '') {
+    return '';
+  }
+  if (family === 'IPv4' || clean.includes('.')) {
+    const parts: string[] = clean.split('.');
+    if (parts.length !== 4) {
+      return '';
+    }
+    let bits: number = 0;
+    for (let i = 0; i < 4; i++) {
+      const octet: number = parseInt(parts[i], 10);
+      if (isNaN(octet) || octet < 0 || octet > 255) {
+        return '';
+      }
+      for (let b = 7; b >= 0; b--) {
+        if ((octet & (1 << b)) !== 0) {
+          bits += 1;
+        }
+      }
+    }
+    return `/${bits}`;
+  }
+  if (clean.includes(':')) {
+    const lower: string = clean.toLowerCase();
+    const halves: string[] = lower.split('::');
+    const groups: string[] = [];
+    if (halves[0] !== '') {
+      const left: string[] = halves[0].split(':');
+      for (let i = 0; i < left.length; i++) {
+        groups.push(left[i]);
+      }
+    }
+    if (halves.length > 1 && halves[1] !== '') {
+      const right: string[] = halves[1].split(':');
+      for (let i = 0; i < right.length; i++) {
+        groups.push(right[i]);
+      }
+    }
+    let bits: number = 0;
+    for (let i = 0; i < groups.length; i++) {
+      const val: number = parseInt(groups[i], 16);
+      if (isNaN(val)) {
+        return '';
+      }
+      for (let b = 15; b >= 0; b--) {
+        if ((val & (1 << b)) !== 0) {
+          bits += 1;
+        }
+      }
+    }
+    return `/${bits}`;
+  }
+  return '';
+}
+
+export function formatLatencyMs(ms: number): string {
+  if (isNaN(ms) || ms < 0) {
+    return '-';
+  }
+  if (ms === 0) {
+    return '< 0.1 ms';
+  }
+  if (ms < 1) {
+    return `${ms.toFixed(1)} ms`;
+  }
+  if (ms < 100) {
+    return `${(Math.round(ms * 10) / 10).toFixed(1)} ms`;
+  }
+  return `${Math.round(ms)} ms`;
 }

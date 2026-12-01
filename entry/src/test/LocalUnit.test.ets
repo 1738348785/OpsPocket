@@ -2,10 +2,14 @@ import { describe, it, expect } from '@ohos/hypium';
 import { parseAnsiTextToLines, appendAnsiStreamChunk } from '../main/ets/common/AnsiParser';
 import {
   applyTextPipelineStage,
+  formatLatencyMs,
   getPortServiceLabel,
+  isValidIpAddress,
   matchLocalAutocomplete,
+  netmaskToPrefix,
   normalizeSandboxPath,
   parsePortSpec,
+  parseShellCommandList,
   parseShellPipeline
 } from '../main/ets/common/LocalShellParser';
 import {
@@ -189,6 +193,40 @@ export default function localUnitTest() {
 
       expect(matchLocalAutocomplete('netc', [])).assertEqual('netcheck ');
       expect(matchLocalAutocomplete('cat READ', ['README.txt', 'notes.md'])).assertEqual('cat README.txt');
+    });
+
+    it('localShellParserSupportsCommandChainsIpValidationAndPrefixes', 0, () => {
+      const chain = parseShellCommandList('mkdir demo && cd demo; echo "a && b" | grep a');
+      expect(chain.error).assertEqual('');
+      expect(chain.items.length).assertEqual(3);
+      expect(chain.items[0].pipeline.stages[0].cmd).assertEqual('mkdir');
+      expect(chain.items[0].nextOp).assertEqual('and');
+      expect(chain.items[1].pipeline.stages[0].cmd).assertEqual('cd');
+      expect(chain.items[1].nextOp).assertEqual('semi');
+      expect(chain.items[2].pipeline.stages.length).assertEqual(2);
+      expect(chain.items[2].nextOp).assertEqual('none');
+
+      const trailingSemi = parseShellCommandList('pwd;');
+      expect(trailingSemi.error).assertEqual('');
+      expect(trailingSemi.items.length).assertEqual(1);
+
+      const badAnd = parseShellCommandList('ls && ');
+      expect(badAnd.error !== '').assertTrue();
+
+      expect(isValidIpAddress('10.0.2.3')).assertTrue();
+      expect(isValidIpAddress('fe80::1%eth0')).assertTrue();
+      expect(isValidIpAddress('*')).assertFalse();
+      expect(isValidIpAddress('0.0.0.0')).assertFalse();
+      expect(isValidIpAddress('999.1.1.1')).assertFalse();
+
+      expect(netmaskToPrefix('255.255.255.0', 'IPv4')).assertEqual('/24');
+      expect(netmaskToPrefix('255.0.0.0', 'IPv4')).assertEqual('/8');
+      expect(netmaskToPrefix('ffff:ffff:ffff:ffff::', 'IPv6')).assertEqual('/64');
+
+      expect(formatLatencyMs(0)).assertEqual('< 0.1 ms');
+      expect(formatLatencyMs(0.42)).assertEqual('0.4 ms');
+      expect(formatLatencyMs(12.34)).assertEqual('12.3 ms');
+      expect(formatLatencyMs(128.6)).assertEqual('129 ms');
     });
   });
 }

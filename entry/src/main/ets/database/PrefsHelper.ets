@@ -174,6 +174,30 @@ export class PrefsHelper {
     await this.setBoolean('local_terminal_seeded', seeded);
   }
 
+  async getTerminalHistory(hostKey: string): Promise<string[]> {
+    const raw: string = await this.getString(`term_hist_${hostKey}`, '[]');
+    try {
+      const parsed: string[] = JSON.parse(raw) as string[];
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+      const cleaned: string[] = [];
+      for (let i = 0; i < parsed.length; i++) {
+        if (typeof parsed[i] === 'string' && parsed[i].trim() !== '') {
+          cleaned.push(parsed[i]);
+        }
+      }
+      return cleaned.slice(-40);
+    } catch (_err) {
+      return [];
+    }
+  }
+
+  async setTerminalHistory(hostKey: string, items: string[]): Promise<void> {
+    const trimmed: string[] = items.slice(-40);
+    await this.setString(`term_hist_${hostKey}`, JSON.stringify(trimmed));
+  }
+
   async getDarkMode(): Promise<boolean> {
     return await this.getBoolean('dark_mode', false);
   }
