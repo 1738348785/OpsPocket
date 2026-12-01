@@ -40,6 +40,8 @@ export class PrefsHelper {
       await this.setString('bridge_url', 'ws://10.0.2.2:8765');
       await this.setString('bridge_token', 'opspocket-dev-token');
       await this.setString('run_mode', 'sandbox');
+      await this.setString('ssh_live_mode', 'false');
+      await this.setString('ai_live_mode', 'false');
       await this.setNumber('terminal_font_size', 13);
       await this.setBoolean('dark_mode', false);
       await this.setBoolean('simulate_load_error', false);
@@ -111,6 +113,37 @@ export class PrefsHelper {
 
   async setRunMode(mode: string): Promise<void> {
     await this.setString('run_mode', mode);
+  }
+
+  async getSshLiveMode(): Promise<boolean> {
+    const val: string = await this.getString('ssh_live_mode', '');
+    if (val === 'true') {
+      return true;
+    }
+    if (val === 'false') {
+      return false;
+    }
+    return (await this.getRunMode()) === 'live';
+  }
+
+  async setSshLiveMode(enabled: boolean): Promise<void> {
+    await this.setString('ssh_live_mode', enabled ? 'true' : 'false');
+    await this.setRunMode(enabled ? 'live' : 'sandbox');
+  }
+
+  async getAiLiveMode(): Promise<boolean> {
+    const val: string = await this.getString('ai_live_mode', '');
+    if (val === 'true') {
+      return true;
+    }
+    if (val === 'false') {
+      return false;
+    }
+    return (await this.getRunMode()) === 'live';
+  }
+
+  async setAiLiveMode(enabled: boolean): Promise<void> {
+    await this.setString('ai_live_mode', enabled ? 'true' : 'false');
   }
 
   async getSimulateLoadError(): Promise<boolean> {

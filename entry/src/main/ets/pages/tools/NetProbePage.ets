@@ -3,7 +3,7 @@ import { http, socket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { AppColors } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
-import { showToast } from '../../common/Utils';
+import { formatErrorMessage, showToast } from '../../common/Utils';
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
 import { PortProbeResult } from '../../model/ToolHistoryModel';
 
@@ -33,12 +33,14 @@ struct NetProbePage {
   @State batchResults: BatchPortItem[] = [];
 
   private readonly commonPorts: number[] = [22, 80, 443, 3306, 6379, 8080, 8765];
+  private isDisposed: boolean = false;
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
   }
 
   aboutToAppear(): void {
+    this.isDisposed = false;
     const rawParams: Object | undefined = router.getParams();
     if (rawParams !== undefined) {
       const p: ProbeParams = rawParams as ProbeParams;
@@ -49,6 +51,10 @@ struct NetProbePage {
         this.targetPort = `${p.port}`;
       }
     }
+  }
+
+  aboutToDisappear(): void {
+    this.isDisposed = true;
   }
 
   private getPortServiceLabel(port: number): string {
@@ -140,26 +146,27 @@ struct NetProbePage {
       return;
     }
     this.isBatchScanning = true;
+    this.lastResult = null;
     this.batchResults = [];
     const openPorts: string[] = [];
     try {
-      for (let i = 0; i < this.commonPorts.length; i++) {
-        const p: number = this.commonPorts[i];
-        const res: PortProbeResult = await this.probeSinglePort(hostStr, p, 1600);
-        const item: BatchPortItem = {
+      const tasks: Promise<BatchPortItem>[] = this.commonPorts.map(async (p: number): Promise<BatchPortItem> => {
+        const res: PortProbeResult = await this.probeSinglePort(hostStr, p, 1800);
+        return {
           port: p,
           service: this.getPortServiceLabel(p),
           ok: res.ok,
           latencyMs: res.latencyMs
         };
-        const nextList: BatchPortItem[] = [];
-        for (let j = 0; j < this.batchResults.length; j++) {
-          nextList.push(this.batchResults[j]);
-        }
-        nextList.push(item);
-        this.batchResults = nextList;
-        if (res.ok) {
-          openPorts.push(`${p}(${item.service})`);
+      });
+      const results: BatchPortItem[] = await Promise.all(tasks);
+      if (this.isDisposed) {
+        return;
+      }
+      this.batchResults = results;
+      for (let i = 0; i < results.length; i++) {
+        if (results[i].ok) {
+          openPorts.push(`${results[i].port}(${results[i].service})`);
         }
       }
       await ToolHistoryDao.insert({
@@ -198,7 +205,9 @@ struct NetProbePage {
         latencyMs: rtt,
         detail: `HTTP 状态码 ${resp.responseCode} · 耗时 ${rtt} ms`
       };
-      this.lastResult = result;
+      if (!this.isDisposed) {
+        this.lastResult = result;
+      }
       await ToolHistoryDao.insert({
         id: 0,
         toolType: 'probe',
@@ -208,14 +217,27 @@ struct NetProbePage {
       });
       showToast(`HTTP ${resp.responseCode} (${rtt}ms)`);
     } catch (err) {
-      const e: BusinessError = err as BusinessError;
       const rtt: number = Date.now() - startMs;
-      this.lastResult = {
-        ok: false,
-        target: urlStr,
-        latencyMs: rtt,
-        detail: `HTTP 请求失败: ${e.message}`
-      };
+      const errMsg: string = formatErrorMessage(err, '连接超时或不可达');
+      if (!this.isDisposed) {
+        this.lastResult = {
+          ok: false,
+          target: urlStr,
+          latencyMs: rtt,
+          detail: `HTTP 请求失败: ${errMsg}`
+        };
+      }
+      try {
+        await ToolHistoryDao.insert({
+          id: 0,
+          toolType: 'probe',
+          inputSummary: `HTTP ${urlStr}`,
+          outputSummary: `请求失败 (${rtt} ms): ${errMsg}`,
+          createdAt: Date.now()
+        });
+      } catch (_dbErr) {
+        // Ignore history error
+      }
     } finally {
       req.destroy();
       this.isProbing = false;

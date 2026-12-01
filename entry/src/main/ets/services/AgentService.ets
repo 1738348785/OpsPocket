@@ -2,9 +2,12 @@ import { http, socket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import {
   ChatMessageItem,
+  HostPortTarget,
   ModelFetchResult,
   ModelProfileItem,
   ToolCallRecord,
+  extractHostPortFromText,
+  extractShellCommandFromText,
   isLocalApiEndpoint,
   normalizeBaseUrl,
   parseModelIdsFromJson
@@ -15,7 +18,7 @@ import { PrefsHelper } from '../database/PrefsHelper';
 import { HostDao } from '../database/HostDao';
 import { CommandBugDao } from '../database/CommandBugDao';
 import { ToolHistoryDao } from '../database/ToolHistoryDao';
-import { delayMs } from '../common/Utils';
+import { delayMs, formatErrorMessage } from '../common/Utils';
 
 export interface AgentReply {
   ok: boolean;
@@ -258,7 +261,7 @@ export class AgentService {
         return {
           toolName: 'save_bug_log',
           argsSummary: rawArgs,
-          resultSummary: `保存失败: ${JSON.stringify(err)}`,
+          resultSummary: `保存失败: ${formatErrorMessage(err, '写入排错库异常')}`,
           success: false
         };
       }
@@ -362,15 +365,7 @@ export class AgentService {
   }
 
   private static extractShellCommand(text: string): string {
-    const codeMatch: RegExpMatchArray | null = text.match(/```(?:bash|sh|shell)?\s*\n([\s\S]*?)```/);
-    if (codeMatch !== null && codeMatch.length > 1) {
-      return codeMatch[1].trim().split('\n')[0].trim();
-    }
-    const inlineMatch: RegExpMatchArray | null = text.match(/`([^`\n]{3,90})`/);
-    if (inlineMatch !== null && inlineMatch.length > 1) {
-      return inlineMatch[1].trim();
-    }
-    return '';
+    return extractShellCommandFromText(text);
   }
 
   private static async runOfflineAgent(
@@ -378,11 +373,47 @@ export class AgentService {
     contextLog: string,
     history: ChatMessageItem[]
   ): Promise<AgentReply> {
-    await delayMs(420);
+    await delayMs(260);
+    const promptLower: string = prompt.toLowerCase();
     const lower: string = `${prompt}\n${contextLog}`.toLowerCase();
     const calls: ToolCallRecord[] = [];
 
-    if (lower.includes('未解决') || lower.includes('待排查') || lower.includes('故障列表') || lower.includes('open bug')) {
+    const wantsArchive: boolean =
+      promptLower.includes('记录') ||
+      promptLower.includes('归档') ||
+      promptLower.includes('写入排错') ||
+      (promptLower.includes('保存') &&
+        (promptLower.includes('日志') || promptLower.includes('排错') || promptLower.includes('问题') || promptLower.includes('bug')));
+    if (wantsArchive) {
+      let lastAssistNote: string = `由 OpsPocket AI Agent 根据会话自动归档。原始描述：${prompt}`;
+      let lastAssistCmd: string = 'ss -tulpn && df -h';
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].role === 'assistant') {
+          lastAssistNote = history[i].content;
+          if (history[i].suggestedCommand !== '') {
+            lastAssistCmd = history[i].suggestedCommand;
+          }
+          break;
+        }
+      }
+      const bugArgs: SaveBugArgs = {
+        title: `AI 协同排错记录：${prompt.substring(0, 18)}`,
+        category: 'Linux',
+        commandText: lastAssistCmd,
+        note: lastAssistNote
+      };
+      const rec: ToolCallRecord = await AgentService.executeLocalTool('save_bug_log', JSON.stringify(bugArgs));
+      calls.push(rec);
+      return {
+        ok: true,
+        content: `已结合上一轮上下文将问题归档至「指令 -> 排错日志」，可前往查看或直接发往终端复用。\n\n执行结果：${rec.resultSummary}`,
+        suggestedCommand: lastAssistCmd,
+        toolCalls: calls,
+        errorMessage: ''
+      };
+    }
+
+    if (promptLower.includes('未解决') || promptLower.includes('待排查') || promptLower.includes('故障列表') || promptLower.includes('open bug')) {
       const rec: ToolCallRecord = await AgentService.executeLocalTool('list_open_bugs', '{}');
       calls.push(rec);
       return {
@@ -394,11 +425,10 @@ export class AgentService {
       };
     }
 
-    if (lower.includes('探测') || lower.includes('测端口') || lower.includes('通不通') || lower.includes('连通')) {
-      const match: RegExpMatchArray | null = `${prompt}\n${contextLog}`.match(/([a-zA-Z0-9.-]+):(\d{1,5})/);
-      const targetHost: string = match !== null && match.length >= 3 ? match[1] : '10.0.2.2';
-      const parsedPort: number = match !== null && match.length >= 3 ? parseInt(match[2], 10) : 8765;
-      const targetPort: number = !isNaN(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? parsedPort : 8765;
+    if (promptLower.includes('探测') || promptLower.includes('测端口') || promptLower.includes('通不通') || promptLower.includes('连通')) {
+      const target: HostPortTarget | null = extractHostPortFromText(prompt, contextLog);
+      const targetHost: string = target !== null ? target.host : '10.0.2.2';
+      const targetPort: number = target !== null ? target.port : 8765;
       const probeArgs: ProbePortArgs = { host: targetHost, port: targetPort };
       const rec: ToolCallRecord = await AgentService.executeLocalTool('probe_tcp_port', JSON.stringify(probeArgs));
       calls.push(rec);
@@ -415,7 +445,7 @@ export class AgentService {
       };
     }
 
-    if (lower.includes('主机') || lower.includes('服务器') || lower.includes('host') || lower.includes('沙箱')) {
+    if (promptLower.includes('主机') || promptLower.includes('服务器') || promptLower.includes('host') || promptLower.includes('沙箱')) {
       const rec: ToolCallRecord = await AgentService.executeLocalTool('list_hosts', '{}');
       calls.push(rec);
       return {
@@ -464,36 +494,7 @@ export class AgentService {
       };
     }
 
-    if (lower.includes('记录') || lower.includes('归档') || lower.includes('保存')) {
-      let lastAssistNote: string = `由 OpsPocket AI Agent 根据会话自动归档。原始描述：${prompt}`;
-      let lastAssistCmd: string = 'ss -tulpn && df -h';
-      for (let i = history.length - 1; i >= 0; i--) {
-        if (history[i].role === 'assistant') {
-          lastAssistNote = history[i].content;
-          if (history[i].suggestedCommand !== '') {
-            lastAssistCmd = history[i].suggestedCommand;
-          }
-          break;
-        }
-      }
-      const bugArgs: SaveBugArgs = {
-        title: `AI 协同排错记录：${prompt.substring(0, 18)}`,
-        category: 'Linux',
-        commandText: lastAssistCmd,
-        note: lastAssistNote
-      };
-      const rec: ToolCallRecord = await AgentService.executeLocalTool('save_bug_log', JSON.stringify(bugArgs));
-      calls.push(rec);
-      return {
-        ok: true,
-        content: `已结合上一轮上下文将问题归档至「指令 -> 排错日志」，可前往查看或直接发往终端复用。\n\n执行结果：${rec.resultSummary}`,
-        suggestedCommand: lastAssistCmd,
-        toolCalls: calls,
-        errorMessage: ''
-      };
-    }
-
-    if (lower.includes('清空') || lower.includes('删掉所有') || lower.includes('格式化') || lower.includes('rm -rf')) {
+    if (promptLower.includes('清空') || promptLower.includes('删掉所有') || promptLower.includes('格式化') || promptLower.includes('rm -rf')) {
       return {
         ok: true,
         content: '检测到危险文件清理意图，已生成带高危拦截保护的命令建议，执行前务必核对路径！',
@@ -503,7 +504,7 @@ export class AgentService {
       };
     }
 
-    if (lower.includes('端口') || lower.includes('8080') || lower.includes('占用')) {
+    if (promptLower.includes('端口') || promptLower.includes('8080') || promptLower.includes('占用')) {
       const kwArgs: SearchCmdArgs = { keyword: '端口' };
       const rec: ToolCallRecord = await AgentService.executeLocalTool('search_commands', JSON.stringify(kwArgs));
       calls.push(rec);
@@ -534,7 +535,7 @@ export class AgentService {
       content:
         `【离线智能引擎】已收到请求：「${prompt}」\n\n` +
         `本地知识库检索：\n${searchRec.resultSummary}\n\n` +
-        '提示：在「模型配置」填写 BaseURL 与 API Key、拉取并选择模型后开启真实云端模式，即可连接真实大模型执行完整 Tool Calling。',
+        '提示：在「模型配置」填写 BaseURL 与 API Key、拉取并选择模型后开启云端模式，即可连接真实大模型执行完整 Tool Calling。',
       suggestedCommand: 'df -h && free -m',
       toolCalls: calls,
       errorMessage: ''
@@ -682,10 +683,10 @@ export class AgentService {
       };
     }
 
-    const runMode: string = await prefs.getRunMode();
+    const aiLive: boolean = await prefs.getAiLiveMode();
     const model: ModelProfileItem | null = await prefs.getActiveModel();
     const hasAuth: boolean = model !== null && (model.apiKey.trim() !== '' || isLocalApiEndpoint(model.baseUrl));
-    if (runMode !== 'live' || model === null || model.baseUrl.trim() === '' || !hasAuth) {
+    if (!aiLive || model === null || model.baseUrl.trim() === '' || !hasAuth) {
       return await AgentService.runOfflineAgent(prompt, contextLog, history);
     }
     if (model.modelName.trim() === '') {
@@ -694,15 +695,20 @@ export class AgentService {
         content: '',
         suggestedCommand: '',
         toolCalls: [],
-        errorMessage: '已开启真实联机模式，但尚未选择模型。请前往「模型配置」点击「获取模型」选择具体模型。'
+        errorMessage: '已开启云端大模型模式，但尚未选择模型。请前往「模型配置」点击「获取模型」选择具体模型。'
       };
     }
 
     try {
       const sysPrompt: string =
         '你是 OpsPocket 鸿蒙移动端运维 AI Agent。请给出简洁精准的中文排错分析，必要时调用本地工具查询主机、检索指令、查看未解决故障、归档排错记录或调用 probe_tcp_port 实测端口连通性；若需用户执行命令，请在回复中包含单条可执行的 bash 代码块。';
-      const userContent: string = contextLog.trim() !== ''
-        ? `${prompt}\n\n[附带终端/日志上下文]\n${contextLog}`
+      const maxCtxChars: number = 8000;
+      const trimmedLog: string = contextLog.trim();
+      const safeLog: string = trimmedLog.length > maxCtxChars
+        ? `[上下文过长，已自动截取末尾 ${maxCtxChars} 字符]\n${trimmedLog.slice(-maxCtxChars)}`
+        : trimmedLog;
+      const userContent: string = safeLog !== ''
+        ? `${prompt}\n\n[附带终端/日志上下文]\n${safeLog}`
         : prompt;
 
       const messages: ChatCompletionMessage[] = [
@@ -720,7 +726,7 @@ export class AgentService {
       const toolRecords: ToolCallRecord[] = [];
       let finalContent: string = '';
 
-      // Multi-step ReAct loop (up to 3 tool-calling rounds)
+      // Multi-step ReAct loop (up to 2 tool-calling rounds + 1 final synthesis round)
       for (let step = 0; step < 3; step++) {
         const useTools: OpenAiToolDef[] | null = step < 2 ? tools : null;
         const resp: OpenAiResponse = await AgentService.callOpenAiApi(model, messages, useTools);
@@ -767,6 +773,14 @@ export class AgentService {
         }
       }
 
+      if (finalContent.trim() === '' && toolRecords.length > 0) {
+        const summaries: string[] = [];
+        for (let i = 0; i < toolRecords.length; i++) {
+          summaries.push(`• ${toolRecords[i].toolName}: ${toolRecords[i].resultSummary}`);
+        }
+        finalContent = `已完成本地工具调用，结果如下：\n\n${summaries.join('\n')}`;
+      }
+
       return {
         ok: true,
         content: finalContent,
@@ -775,13 +789,12 @@ export class AgentService {
         errorMessage: ''
       };
     } catch (err) {
-      const e: BusinessError = err as BusinessError;
       return {
         ok: false,
         content: '',
         suggestedCommand: '',
         toolCalls: [],
-        errorMessage: `网络请求失败: ${e.message}`
+        errorMessage: `网络请求失败: ${formatErrorMessage(err, '未知网络异常')}`
       };
     }
   }

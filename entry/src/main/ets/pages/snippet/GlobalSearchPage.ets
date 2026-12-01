@@ -31,6 +31,8 @@ struct GlobalSearchPage {
   @State isSearching: boolean = false;
 
   private readonly scopes: string[] = ['全部', '主机', '指令', '排错', '对话'];
+  private searchSeq: number = 0;
+  private debounceTimer: number = -1;
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
@@ -40,12 +42,31 @@ struct GlobalSearchPage {
     this.runSearch();
   }
 
+  aboutToDisappear(): void {
+    if (this.debounceTimer !== -1) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = -1;
+    }
+  }
+
+  private scheduleSearch(): void {
+    if (this.debounceTimer !== -1) {
+      clearTimeout(this.debounceTimer);
+    }
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = -1;
+      this.runSearch();
+    }, 200);
+  }
+
   async runSearch(): Promise<void> {
+    const reqSeq: number = ++this.searchSeq;
     this.isSearching = true;
     const kw: string = this.keyword.trim();
+    const scopeSnapshot: string = this.scope;
     const list: SearchHitItem[] = [];
     try {
-      if (this.scope === '全部' || this.scope === '主机') {
+      if (scopeSnapshot === '全部' || scopeSnapshot === '主机') {
         const hosts: HostItem[] = kw === '' ? await HostDao.queryPage('全部', 0, 10) : await HostDao.search(kw);
         for (let i = 0; i < hosts.length; i++) {
           list.push({
@@ -59,8 +80,8 @@ struct GlobalSearchPage {
         }
       }
 
-      if (this.scope === '全部' || this.scope === '指令' || this.scope === '排错') {
-        const kindFilter: string = this.scope === '指令' ? 'macro' : (this.scope === '排错' ? 'bug' : 'all');
+      if (scopeSnapshot === '全部' || scopeSnapshot === '指令' || scopeSnapshot === '排错') {
+        const kindFilter: string = scopeSnapshot === '指令' ? 'macro' : (scopeSnapshot === '排错' ? 'bug' : 'all');
         const snippets: CommandBugItem[] = await CommandBugDao.search(kw, kindFilter);
         for (let i = 0; i < snippets.length; i++) {
           list.push({
@@ -74,8 +95,8 @@ struct GlobalSearchPage {
         }
       }
 
-      if (this.scope === '全部' || this.scope === '对话') {
-        const chats: ChatMessageItem[] = kw === '' ? await ChatDao.queryMessages('default', 10) : await ChatDao.search(kw);
+      if (scopeSnapshot === '全部' || scopeSnapshot === '对话') {
+        const chats: ChatMessageItem[] = kw === '' ? await ChatDao.queryRecentAll(10) : await ChatDao.search(kw);
         for (let i = 0; i < chats.length; i++) {
           list.push({
             id: chats[i].id,
@@ -87,9 +108,13 @@ struct GlobalSearchPage {
           });
         }
       }
-      this.results = list;
+      if (reqSeq === this.searchSeq) {
+        this.results = list;
+      }
     } finally {
-      this.isSearching = false;
+      if (reqSeq === this.searchSeq) {
+        this.isSearching = false;
+      }
     }
   }
 
@@ -114,7 +139,7 @@ struct GlobalSearchPage {
           .backgroundColor(this.palette().bgInput)
           .onChange((val: string) => {
             this.keyword = val;
-            this.runSearch();
+            this.scheduleSearch();
           })
 
         if (this.keyword !== '') {

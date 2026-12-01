@@ -4,6 +4,7 @@ export interface TerminalLine {
   id: number;
   text: string;
   color: string;
+  rawText?: string;
 }
 
 export interface StreamChunkResult {
@@ -67,12 +68,44 @@ function detectSgrColor(rawLine: string): string {
   return color;
 }
 
-function stripAnsiSequences(text: string): string {
-  // Remove OSC sequences (\x1b]...BEL or ST), SGR (\x1b[...m), and other CSI control sequences
-  const noOsc: string = text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
+function processTerminalControls(rawLine: string): string {
+  // Preserve clear-line CSI sequences (\x1b[K / \x1b[0K / \x1b[2K) as control tokens before stripping CSI
+  const withMarkers: string = rawLine
+    .replace(/\x1b\[2K/g, '\x02')
+    .replace(/\x1b\[0?K/g, '\x01');
+  const noOsc: string = withMarkers.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
   const noCsi: string = noOsc.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
-  const noEsc: string = noCsi.replace(/\x1b[()][A-Za-z0-9]/g, '');
-  return noEsc.replace(/\r/g, '');
+  const noEsc: string = noCsi.replace(/\x1b[()][A-Za-z0-9]/g, '').replace(/\x1b/g, '');
+
+  if (!noEsc.includes('\r') && !noEsc.includes('\x08') && !noEsc.includes('\x01') && !noEsc.includes('\x02')) {
+    return noEsc;
+  }
+
+  const chars: string[] = [];
+  let cursor: number = 0;
+  for (let i = 0; i < noEsc.length; i++) {
+    const ch: string = noEsc.charAt(i);
+    if (ch === '\r') {
+      cursor = 0;
+    } else if (ch === '\x08') {
+      if (cursor > 0) {
+        cursor -= 1;
+      }
+    } else if (ch === '\x01') {
+      chars.length = cursor;
+    } else if (ch === '\x02') {
+      chars.length = 0;
+      cursor = 0;
+    } else {
+      if (cursor < chars.length) {
+        chars[cursor] = ch;
+      } else {
+        chars.push(ch);
+      }
+      cursor += 1;
+    }
+  }
+  return chars.join('');
 }
 
 export function parseAnsiTextToLines(raw: string, nextIdStart: number): TerminalLine[] {
@@ -87,7 +120,7 @@ export function parseAnsiTextToLines(raw: string, nextIdStart: number): Terminal
       continue;
     }
     const ansiColor: string = detectSgrColor(seg);
-    const cleanText: string = stripAnsiSequences(seg);
+    const cleanText: string = processTerminalControls(seg);
     out.push({
       id: currentId,
       text: cleanText,
@@ -105,8 +138,10 @@ export function appendAnsiStreamChunk(
 ): StreamChunkResult {
   const normalized: string = rawChunk.replace(/\r\n/g, '\n');
   const endsWithNewline: boolean = normalized.endsWith('\n');
-  const prefixText: string = prevPending !== null ? prevPending.text : '';
-  const combined: string = `${prefixText}${normalized}`;
+  const prefixRaw: string = prevPending !== null
+    ? (prevPending.rawText !== undefined ? prevPending.rawText : prevPending.text)
+    : '';
+  const combined: string = `${prefixRaw}${normalized}`;
   const segments: string[] = combined.split('\n');
   const completed: TerminalLine[] = [];
   let currentId: number = nextIdStart;
@@ -118,7 +153,7 @@ export function appendAnsiStreamChunk(
       continue;
     }
     const ansiColor: string = detectSgrColor(seg);
-    const cleanText: string = stripAnsiSequences(seg);
+    const cleanText: string = processTerminalControls(seg);
     completed.push({
       id: currentId,
       text: cleanText,
@@ -130,13 +165,14 @@ export function appendAnsiStreamChunk(
   let nextPending: TerminalLine | null = null;
   if (!endsWithNewline && segments.length > 0) {
     const tailSeg: string = segments[segments.length - 1];
-    const ansiColor: string = detectSgrColor(tailSeg);
-    const cleanTail: string = stripAnsiSequences(tailSeg);
-    if (cleanTail !== '') {
+    if (tailSeg !== '') {
+      const ansiColor: string = detectSgrColor(tailSeg);
+      const cleanTail: string = processTerminalControls(tailSeg);
       nextPending = {
         id: prevPending !== null ? prevPending.id : currentId,
         text: cleanTail,
-        color: resolveSemanticColor(cleanTail, ansiColor)
+        color: resolveSemanticColor(cleanTail, ansiColor),
+        rawText: tailSeg
       };
       if (prevPending === null) {
         currentId += 1;

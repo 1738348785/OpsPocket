@@ -64,11 +64,22 @@ export function formatBytes(bytes: number): string {
 }
 
 export function isDangerousCommand(cmd: string): string {
-  const lower: string = cmd.trim().toLowerCase();
+  const normalized: string = cmd.trim().toLowerCase().replace(/\s+/g, ' ');
   for (let i = 0; i < DANGEROUS_PATTERNS.length; i++) {
     const pattern: string = DANGEROUS_PATTERNS[i];
-    if (lower.includes(pattern)) {
+    if (normalized.includes(pattern)) {
       return `检测到高危指令特征「${pattern}」，直接执行可能导致数据丢失或服务中断。`;
+    }
+  }
+  const extraRegexes: RegExp[] = [
+    /\brm\s+(?:-[a-z]*r[a-z]*\s+-[a-z]*f[a-z]*|-[a-z]*f[a-z]*\s+-[a-z]*r[a-z]*|-[a-z]*(?:rf|fr)[a-z]*)\b/,
+    /\bchmod\s+-r\s+777\s+\//,
+    /\bkill\s+-9\s+-1\b/,
+    /\b(halt|init\s+0)\b/
+  ];
+  for (let i = 0; i < extraRegexes.length; i++) {
+    if (extraRegexes[i].test(normalized)) {
+      return '检测到高危指令特征，直接执行可能导致数据丢失或系统中断。';
     }
   }
   return '';
@@ -88,6 +99,36 @@ export function openExternalUrl(context: common.UIAbilityContext, url: string): 
   context.startAbility(want).catch(() => {
     copyToClipboard(cleanUrl, '未检测到浏览器，已复制链接');
   });
+}
+
+export function formatErrorMessage(err: Object | string | number | boolean | null | undefined, fallback: string = '未知异常'): string {
+  if (err === null || err === undefined) {
+    return fallback;
+  }
+  if (typeof err === 'string') {
+    const clean: string = err.trim();
+    return clean !== '' ? clean : fallback;
+  }
+  if (typeof err === 'number' || typeof err === 'boolean') {
+    return `${err}`;
+  }
+  const errObj: Error = err as Error;
+  if (typeof errObj.message === 'string' && errObj.message.trim() !== '') {
+    return errObj.message.trim();
+  }
+  const bizErr: BusinessError = err as BusinessError;
+  if (bizErr.code !== undefined) {
+    return `错误码 ${bizErr.code}`;
+  }
+  try {
+    const serialized: string = JSON.stringify(err);
+    if (serialized !== '' && serialized !== '{}') {
+      return serialized;
+    }
+  } catch (_jsonErr) {
+    // Fallback below
+  }
+  return fallback;
 }
 
 export function delayMs(ms: number): Promise<void> {

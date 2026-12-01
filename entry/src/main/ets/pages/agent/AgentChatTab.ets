@@ -40,6 +40,8 @@ export struct AgentChatTab {
   @State isSending: boolean = false;
   @State lastError: string = '';
   @State lastFailedPrompt: string = '';
+  @State lastFailedMsgId: number = 0;
+  @State lastFailedSessionId: string = '';
   @State activeModelName: string = '未选择模型';
   @State runModeLabel: string = '离线模式';
 
@@ -55,22 +57,22 @@ export struct AgentChatTab {
   ];
 
   aboutToAppear(): void {
-    this.loadState();
+    this.loadState(true);
   }
 
   onTickChanged(): void {
-    this.loadState();
+    this.loadState(false);
   }
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
   }
 
-  async loadState(): Promise<void> {
+  async loadState(scrollToBottom: boolean = true): Promise<void> {
     try {
       const prefs: PrefsHelper = PrefsHelper.getInstance();
       const model: ModelProfileItem | null = await prefs.getActiveModel();
-      const mode: string = await prefs.getRunMode();
+      const aiLive: boolean = await prefs.getAiLiveMode();
       if (model !== null) {
         this.activeModelName = model.modelName.trim() !== ''
           ? `${model.name} · ${model.modelName}`
@@ -79,7 +81,7 @@ export struct AgentChatTab {
         this.activeModelName = '未配置模型接口';
       }
       const hasAuth: boolean = model !== null && (model.apiKey.trim() !== '' || isLocalApiEndpoint(model.baseUrl));
-      this.runModeLabel = (mode === 'live' && model !== null && model.baseUrl.trim() !== '' && model.modelName.trim() !== '' && hasAuth)
+      this.runModeLabel = (aiLive && model !== null && model.baseUrl.trim() !== '' && model.modelName.trim() !== '' && hasAuth)
         ? '云端模式'
         : '离线模式';
       this.sessions = await ChatDao.listSessions();
@@ -94,9 +96,11 @@ export struct AgentChatTab {
         this.currentSessionId = this.sessions[0].sessionId;
       }
       this.messages = await ChatDao.queryMessages(this.currentSessionId, 120);
-      setTimeout(() => {
-        this.scroller.scrollEdge(Edge.Bottom);
-      }, 50);
+      if (scrollToBottom) {
+        setTimeout(() => {
+          this.scroller.scrollEdge(Edge.Bottom);
+        }, 50);
+      }
     } catch (_err) {
       // Ignore storage read failure before initialization
     }
@@ -268,7 +272,7 @@ export struct AgentChatTab {
     return blocks;
   }
 
-  private async sendPrompt(textOverride?: string): Promise<void> {
+  private async sendPrompt(textOverride?: string, isRetry: boolean = false): Promise<void> {
     const prompt: string = (textOverride !== undefined ? textOverride : this.inputText).trim();
     if (prompt === '' || this.isSending) {
       return;
@@ -280,32 +284,55 @@ export struct AgentChatTab {
       this.inputText = '';
     }
 
-    const prevHistory: ChatMessageItem[] = await ChatDao.getRecentMessages(this.currentSessionId, 10);
-    const userMsg: ChatMessageItem = {
-      id: 0,
-      sessionId: this.currentSessionId,
-      role: 'user',
-      content: prompt,
-      toolCallsJson: '[]',
-      suggestedCommand: '',
-      createdAt: Date.now()
-    };
-    await ChatDao.insert(userMsg);
-    this.messages = await ChatDao.queryMessages(this.currentSessionId, 120);
-    setTimeout(() => {
-      this.scroller.scrollEdge(Edge.Bottom);
-    }, 40);
+    const targetSessionId: string = isRetry && this.lastFailedSessionId !== ''
+      ? this.lastFailedSessionId
+      : this.currentSessionId;
+    let prevHistory: ChatMessageItem[];
+    let failedUserMsgId: number = this.lastFailedMsgId;
+
+    if (isRetry && failedUserMsgId > 0) {
+      const recent: ChatMessageItem[] = await ChatDao.getRecentMessages(targetSessionId, 12);
+      const filtered: ChatMessageItem[] = [];
+      for (let i = 0; i < recent.length; i++) {
+        if (recent[i].id !== failedUserMsgId) {
+          filtered.push(recent[i]);
+        }
+      }
+      prevHistory = filtered.length > 10 ? filtered.slice(filtered.length - 10) : filtered;
+    } else {
+      prevHistory = await ChatDao.getRecentMessages(targetSessionId, 10);
+      const userMsg: ChatMessageItem = {
+        id: 0,
+        sessionId: targetSessionId,
+        role: 'user',
+        content: prompt,
+        toolCallsJson: '[]',
+        suggestedCommand: '',
+        createdAt: Date.now()
+      };
+      failedUserMsgId = await ChatDao.insert(userMsg);
+      if (this.currentSessionId === targetSessionId) {
+        this.messages = await ChatDao.queryMessages(targetSessionId, 120);
+        setTimeout(() => {
+          this.scroller.scrollEdge(Edge.Bottom);
+        }, 40);
+      }
+    }
 
     const reply: AgentReply = await AgentService.askAgent(prompt, '', prevHistory);
     this.isSending = false;
     if (!reply.ok) {
       this.lastError = reply.errorMessage;
+      this.lastFailedMsgId = failedUserMsgId;
+      this.lastFailedSessionId = targetSessionId;
       return;
     }
 
+    this.lastFailedMsgId = 0;
+    this.lastFailedSessionId = '';
     const aiMsg: ChatMessageItem = {
       id: 0,
-      sessionId: this.currentSessionId,
+      sessionId: targetSessionId,
       role: 'assistant',
       content: reply.content,
       toolCallsJson: JSON.stringify(reply.toolCalls),
@@ -314,10 +341,12 @@ export struct AgentChatTab {
     };
     await ChatDao.insert(aiMsg);
     this.sessions = await ChatDao.listSessions();
-    this.messages = await ChatDao.queryMessages(this.currentSessionId, 120);
-    setTimeout(() => {
-      this.scroller.scrollEdge(Edge.Bottom);
-    }, 40);
+    if (this.currentSessionId === targetSessionId) {
+      this.messages = await ChatDao.queryMessages(targetSessionId, 120);
+      setTimeout(() => {
+        this.scroller.scrollEdge(Edge.Bottom);
+      }, 40);
+    }
   }
 
   private launchCommandToTerminal(cmd: string): void {
@@ -671,7 +700,7 @@ export struct AgentChatTab {
             .backgroundColor(AppColors.DANGER)
             .fontColor(Color.White)
             .onClick(() => {
-              this.sendPrompt(this.lastFailedPrompt);
+              this.sendPrompt(this.lastFailedPrompt, true);
             })
         }
         .width('100%')

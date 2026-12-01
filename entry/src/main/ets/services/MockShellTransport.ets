@@ -11,12 +11,21 @@ interface SandboxState {
   trainerRunning: boolean;
 }
 
+interface CommandExecResult {
+  ok: boolean;
+  output: string;
+}
+
 export class MockShellTransport implements ITerminalTransport {
   private static sandboxes: Map<number, SandboxState> = new Map<number, SandboxState>();
   private connected: boolean = false;
   private cwd: string = '/var/log';
   private host: HostItem | null = null;
   private callbacks: TransportCallbacks | null = null;
+
+  static clearSandboxes(): void {
+    MockShellTransport.sandboxes.clear();
+  }
 
   private static getOrCreateState(host: HostItem): SandboxState {
     const existing: SandboxState | undefined = MockShellTransport.sandboxes.get(host.id);
@@ -186,6 +195,10 @@ export class MockShellTransport implements ITerminalTransport {
     return this.connected;
   }
 
+  shouldEchoCommand(): boolean {
+    return true;
+  }
+
   getCwd(): string {
     return this.cwd;
   }
@@ -292,28 +305,85 @@ export class MockShellTransport implements ITerminalTransport {
     const chained: string[] = cmd.split('&&');
     for (let c = 0; c < chained.length; c++) {
       const sub: string = chained[c].trim();
-      if (sub !== '') {
-        await this.executeSingleCommand(sub);
+      if (sub === '') {
+        continue;
+      }
+      const ok: boolean = await this.executePipeline(sub);
+      if (!ok) {
+        break;
       }
     }
   }
 
-  private async executeSingleCommand(trimmed: string): Promise<void> {
+  private async executePipeline(pipelineCmd: string): Promise<boolean> {
     if (this.host === null || this.callbacks === null) {
-      return;
+      return false;
+    }
+    const stages: string[] = pipelineCmd.split('|');
+    let pipeInput: string | null = null;
+    let lastOk: boolean = true;
+
+    for (let i = 0; i < stages.length; i++) {
+      const stage: string = stages[i].trim();
+      if (stage === '') {
+        continue;
+      }
+      const res: CommandExecResult = await this.executeSingleCommand(stage, pipeInput);
+      lastOk = res.ok;
+      pipeInput = res.output;
+      if (!res.ok) {
+        break;
+      }
+    }
+
+    if (pipeInput !== null && pipeInput !== '') {
+      this.callbacks.onOutput(`${pipeInput}\n`);
+    }
+    return lastOk;
+  }
+
+  private parseLineCountAndFile(parts: string[], defaultCount: number): string[] {
+    let count: number = defaultCount;
+    let fileArg: string = '';
+    for (let i = 1; i < parts.length; i++) {
+      const tok: string = parts[i];
+      if (tok === '-n' && i + 1 < parts.length) {
+        const parsed: number = parseInt(parts[i + 1], 10);
+        if (!isNaN(parsed) && parsed > 0) {
+          count = parsed;
+        }
+        i += 1;
+      } else if (tok.startsWith('-n') && tok.length > 2) {
+        const parsed: number = parseInt(tok.substring(2), 10);
+        if (!isNaN(parsed) && parsed > 0) {
+          count = parsed;
+        }
+      } else if (!tok.startsWith('-')) {
+        fileArg = tok;
+      }
+    }
+    return [`${count}`, fileArg];
+  }
+
+  private async executeSingleCommand(trimmed: string, pipeInput: string | null): Promise<CommandExecResult> {
+    if (this.host === null || this.callbacks === null) {
+      return { ok: false, output: '' };
     }
     const state: SandboxState = MockShellTransport.getOrCreateState(this.host);
-    await delayMs(90);
+    await delayMs(pipeInput !== null ? 20 : 90);
 
     const parts: string[] = trimmed.split(/\s+/);
     const bin: string = parts[0];
     const arg1: string = parts.length > 1 ? parts[1] : '';
     const arg2: string = parts.length > 2 ? parts[2] : '';
     let out: string = '';
+    let ok: boolean = true;
 
-    if (bin === 'help') {
+    if (bin === 'clear') {
+      return { ok: true, output: '' };
+    } else if (bin === 'help') {
       out =
-        '内置仿真命令: help, pwd, ls, ls -la, cd <dir>, cat <file>, head <file>, tail <file>, mkdir <dir>, touch <file>, mv <src> <dst>, chmod <755> <file>, rm <file>, grep <kw> <file>, kill -9 <pid>, df -h, free -m, ps aux, ss -tulpn, docker ps, docker restart <name>, systemctl status nginx, systemctl restart nginx, uname -a, ip addr, nvidia-smi, uptime, whoami, clear';
+        '内置仿真命令: help, pwd, ls, ls -la, cd <dir>, cat <file>, head [-n N] <file>, tail [-n N] <file>, mkdir <dir>, touch <file>, mv <src> <dst>, chmod <755> <file>, rm <file>, grep <kw> [file], kill -9 <pid>, df -h, free -m, ps aux, ss -tulpn, docker ps, docker restart <name>, systemctl status nginx, systemctl restart nginx, uname -a, ip addr, nvidia-smi, uptime, whoami, clear (支持 && 与 | 管道)';
     } else if (bin === 'pwd') {
       out = this.cwd;
     } else if (bin === 'whoami') {
@@ -359,16 +429,21 @@ export class MockShellTransport implements ITerminalTransport {
           break;
         }
       }
-      const items: RemoteFileItem[] = await this.listDir(this.host, targetDir);
-      if (items.length === 0) {
-        out = '(empty directory)';
+      if (targetDir !== '/' && !state.files.has(targetDir)) {
+        ok = false;
+        out = `ls: cannot access '${targetDir}': No such file or directory`;
       } else {
-        const lines: string[] = [];
-        for (let i = 0; i < items.length; i++) {
-          const it: RemoteFileItem = items[i];
-          lines.push(showLong ? `${it.permissions}  ${it.size}  ${it.name}${it.isDir ? '/' : ''}` : `${it.name}${it.isDir ? '/' : ''}`);
+        const items: RemoteFileItem[] = await this.listDir(this.host, targetDir);
+        if (items.length === 0) {
+          out = '(empty directory)';
+        } else {
+          const lines: string[] = [];
+          for (let i = 0; i < items.length; i++) {
+            const it: RemoteFileItem = items[i];
+            lines.push(showLong ? `${it.permissions}  ${it.size}  ${it.name}${it.isDir ? '/' : ''}` : `${it.name}${it.isDir ? '/' : ''}`);
+          }
+          out = lines.join(showLong ? '\n' : '  ');
         }
-        out = lines.join(showLong ? '\n' : '  ');
       }
     } else if (bin === 'cd') {
       const target: string = this.normalizePath(arg1 === '' ? '/home' : arg1);
@@ -377,55 +452,97 @@ export class MockShellTransport implements ITerminalTransport {
         this.cwd = target;
         out = `cwd -> ${this.cwd}`;
       } else {
+        ok = false;
         out = `bash: cd: ${arg1}: No such directory`;
       }
     } else if (bin === 'cat' || bin === 'head' || bin === 'tail') {
-      if (arg1 === '') {
-        out = `${bin}: missing file operand`;
+      if (bin !== 'cat' && pipeInput !== null && parts.length <= 3 && !parts[parts.length - 1].startsWith('/') &&
+        (parts.length === 1 || parts[1].startsWith('-') || /^\d+$/.test(parts[parts.length - 1]))) {
+        const parsedArgs: string[] = this.parseLineCountAndFile(parts, 10);
+        const lineCnt: number = parseInt(parsedArgs[0], 10);
+        const rows: string[] = pipeInput.split('\n');
+        out = bin === 'head' ? rows.slice(0, lineCnt).join('\n') : rows.slice(-lineCnt).join('\n');
       } else {
-        const target: string = this.normalizePath(arg1);
-        const res: SftpReadResult = await this.readFile(this.host, target);
-        if (!res.ok) {
-          out = `${bin}: ${arg1}: ${res.error}`;
-        } else if (bin === 'head') {
-          out = res.content.split('\n').slice(0, 10).join('\n');
-        } else if (bin === 'tail') {
-          out = res.content.split('\n').slice(-10).join('\n');
+        const parsedArgs: string[] = bin === 'cat' ? ['0', arg1] : this.parseLineCountAndFile(parts, 10);
+        const lineCnt: number = parseInt(parsedArgs[0], 10);
+        const fileOperand: string = parsedArgs[1];
+        if (fileOperand === '') {
+          if (pipeInput !== null) {
+            const rows: string[] = pipeInput.split('\n');
+            out = bin === 'cat' ? pipeInput : (bin === 'head' ? rows.slice(0, lineCnt).join('\n') : rows.slice(-lineCnt).join('\n'));
+          } else {
+            ok = false;
+            out = `${bin}: missing file operand`;
+          }
         } else {
-          out = res.content;
+          const target: string = this.normalizePath(fileOperand);
+          const res: SftpReadResult = await this.readFile(this.host, target);
+          if (!res.ok) {
+            ok = false;
+            out = `${bin}: ${fileOperand}: ${res.error}`;
+          } else if (bin === 'head') {
+            out = res.content.split('\n').slice(0, lineCnt).join('\n');
+          } else if (bin === 'tail') {
+            out = res.content.split('\n').slice(-lineCnt).join('\n');
+          } else {
+            out = res.content;
+          }
         }
       }
     } else if (bin === 'mkdir') {
-      if (arg1 === '') {
+      const targetArg: string = arg1 === '-p' ? arg2 : arg1;
+      if (targetArg === '') {
+        ok = false;
         out = 'mkdir: missing operand';
       } else {
-        const target: string = this.normalizePath(arg1);
+        const target: string = this.normalizePath(targetArg);
         const res: SftpActionResult = await this.makeDir(this.host, target);
+        ok = res.ok;
         out = res.ok ? `created directory ${target}` : `mkdir: ${res.error}`;
       }
     } else if (bin === 'touch') {
       if (arg1 === '') {
+        ok = false;
         out = 'touch: missing file operand';
       } else {
         const target: string = this.normalizePath(arg1);
-        const res: SftpActionResult = await this.writeFile(this.host, target, '');
-        out = res.ok ? `touched ${target}` : `touch: ${res.error}`;
+        const existing: RemoteFileItem | undefined = state.files.get(target);
+        if (existing !== undefined) {
+          state.files.set(target, {
+            name: existing.name,
+            path: existing.path,
+            isDir: existing.isDir,
+            size: existing.size,
+            permissions: existing.permissions,
+            modifiedAt: Date.now(),
+            content: existing.content
+          });
+          out = `updated timestamp ${target}`;
+        } else {
+          const res: SftpActionResult = await this.writeFile(this.host, target, '');
+          ok = res.ok;
+          out = res.ok ? `touched ${target}` : `touch: ${res.error}`;
+        }
       }
     } else if (bin === 'mv') {
       if (arg1 === '' || arg2 === '') {
+        ok = false;
         out = 'Usage: mv <source> <dest>';
       } else {
         const src: string = this.normalizePath(arg1);
         const dst: string = this.normalizePath(arg2);
         const res: SftpActionResult = await this.renamePath(this.host, src, dst);
+        ok = res.ok;
         out = res.ok ? `renamed ${src} -> ${dst}` : `mv: ${res.error}`;
       }
     } else if (bin === 'chmod') {
       if (arg1 === '' || arg2 === '') {
+        ok = false;
         out = 'Usage: chmod <755> <path>';
       } else {
         const target: string = this.normalizePath(arg2);
         const res: SftpActionResult = await this.chmodPath(this.host, target, arg1);
+        ok = res.ok;
         out = res.ok ? `mode of ${target} changed to ${arg1}` : `chmod: ${res.error}`;
       }
     } else if (bin === 'rm') {
@@ -437,20 +554,43 @@ export class MockShellTransport implements ITerminalTransport {
         }
       }
       if (rawTarget === '') {
+        ok = false;
         out = 'rm: missing operand';
       } else {
         const target: string = this.normalizePath(rawTarget);
         const res: SftpActionResult = await this.deletePath(this.host, target);
+        ok = res.ok;
         out = res.ok ? `removed ${target}` : `rm: ${res.error}`;
       }
     } else if (bin === 'grep') {
-      if (parts.length < 3) {
+      const nonFlagArgs: string[] = [];
+      for (let i = 1; i < parts.length; i++) {
+        if (!parts[i].startsWith('-')) {
+          nonFlagArgs.push(parts[i]);
+        }
+      }
+      if (nonFlagArgs.length === 0) {
+        ok = false;
+        out = 'Usage: grep <keyword> [file]';
+      } else if (nonFlagArgs.length === 1 && pipeInput !== null) {
+        const kw: string = nonFlagArgs[0].toLowerCase();
+        const rows: string[] = pipeInput.split('\n');
+        const matched: string[] = [];
+        for (let i = 0; i < rows.length; i++) {
+          if (rows[i].toLowerCase().includes(kw)) {
+            matched.push(rows[i]);
+          }
+        }
+        out = matched.length > 0 ? matched.join('\n') : '(no matches)';
+      } else if (nonFlagArgs.length < 2) {
+        ok = false;
         out = 'Usage: grep <keyword> <file>';
       } else {
-        const kw: string = parts[1];
-        const target: string = this.normalizePath(parts[2]);
+        const kw: string = nonFlagArgs[0];
+        const target: string = this.normalizePath(nonFlagArgs[1]);
         const res: SftpReadResult = await this.readFile(this.host, target);
         if (!res.ok) {
+          ok = false;
           out = `grep: ${res.error}`;
         } else {
           const matched: string[] = [];
@@ -463,6 +603,9 @@ export class MockShellTransport implements ITerminalTransport {
           out = matched.length > 0 ? matched.join('\n') : '(no matches)';
         }
       }
+    } else if (bin === 'wc' && arg1 === '-l' && pipeInput !== null) {
+      const linesCount: number = pipeInput === '' ? 0 : pipeInput.split('\n').length;
+      out = `${linesCount}`;
     } else if (bin === 'df') {
       const hugeExists: boolean = state.files.has('/var/log/huge-access.log');
       if (hugeExists) {
@@ -492,24 +635,29 @@ export class MockShellTransport implements ITerminalTransport {
     } else if (bin === 'kill') {
       const targetPid: string = parts.length > 1 ? parts[parts.length - 1] : '';
       if (targetPid === '' || targetPid.startsWith('-')) {
+        ok = false;
         out = 'Usage: kill [-9] <pid>';
       } else if (state.isGpuNode && targetPid === '4096') {
         if (state.gpuStalePidAlive) {
           state.gpuStalePidAlive = false;
           out = '[OK] Sent SIGKILL to PID 4096 -> GPU VRAM freed (22600MiB released).';
         } else {
+          ok = false;
           out = 'bash: kill: (4096) - No such process (already terminated)';
         }
       } else {
+        ok = false;
         out = `bash: kill: (${targetPid}) - No such process`;
       }
     } else if (bin === 'docker') {
       if (arg1 === 'restart' || arg1 === 'start') {
         const containerName: string = arg2;
         if (containerName === '') {
+          ok = false;
           out = `Usage: docker ${arg1} <container>`;
         } else if (state.isGpuNode && containerName === 'ops-trainer') {
           if (state.gpuStalePidAlive) {
+            ok = false;
             out =
               '[ERROR] Cannot start ops-trainer: GPU 0 VRAM critically full (23840MiB/24564MiB).\n' +
               'Hint: run `ps aux` or `nvidia-smi` to find stale PID 4096, then `kill -9 4096` first.';
@@ -520,6 +668,7 @@ export class MockShellTransport implements ITerminalTransport {
         } else if (containerName === 'ops-redis' || containerName === 'ops-mysql') {
           out = `[OK] ${containerName} ${arg1}ed`;
         } else {
+          ok = false;
           out = `Error response from daemon: No such container: ${containerName}`;
         }
       } else {
@@ -543,6 +692,7 @@ export class MockShellTransport implements ITerminalTransport {
           '   Loaded: loaded (/lib/systemd/system/nginx.service; enabled)\n' +
           '   Active: active (running) since Mon 2026-11-30 14:18:10 CST';
       } else {
+        ok = false;
         out =
           '[ERROR] nginx.service - A high performance web server\n' +
           '   Loaded: loaded (/lib/systemd/system/nginx.service; enabled)\n' +
@@ -560,7 +710,7 @@ export class MockShellTransport implements ITerminalTransport {
       out = `[sandbox] executed: ${trimmed}\n(提示: 本节点为本地离线沙箱，输入 help 查看内置可交互命令；配置 ssh-bridge 后可连真实 Linux)`;
     }
 
-    this.callbacks.onOutput(`${out}\n`);
+    return { ok: ok, output: out };
   }
 
   async listDir(host: HostItem, path: string): Promise<RemoteFileItem[]> {
@@ -596,7 +746,15 @@ export class MockShellTransport implements ITerminalTransport {
 
   async writeFile(host: HostItem, path: string, content: string): Promise<SftpActionResult> {
     const state: SandboxState = MockShellTransport.getOrCreateState(host);
+    const parent: string = this.getParentDir(path);
+    const parentEntry: RemoteFileItem | undefined = state.files.get(parent);
+    if (parent !== '/' && (parentEntry === undefined || !parentEntry.isDir)) {
+      return { ok: false, error: `父目录不存在: ${parent}` };
+    }
     const existing: RemoteFileItem | undefined = state.files.get(path);
+    if (existing !== undefined && existing.isDir) {
+      return { ok: false, error: '目标为目录，不可写入文件内容' };
+    }
     const name: string = this.getBaseName(path);
     state.files.set(path, {
       name: name,
@@ -612,8 +770,13 @@ export class MockShellTransport implements ITerminalTransport {
 
   async makeDir(host: HostItem, path: string): Promise<SftpActionResult> {
     const state: SandboxState = MockShellTransport.getOrCreateState(host);
-    if (state.files.has(path)) {
+    if (path === '/' || state.files.has(path)) {
       return { ok: false, error: '路径已存在' };
+    }
+    const parent: string = this.getParentDir(path);
+    const parentEntry: RemoteFileItem | undefined = state.files.get(parent);
+    if (parent !== '/' && (parentEntry === undefined || !parentEntry.isDir)) {
+      return { ok: false, error: `父目录不存在: ${parent}` };
     }
     state.files.set(path, {
       name: this.getBaseName(path),
@@ -696,6 +859,9 @@ export class MockShellTransport implements ITerminalTransport {
   }
 
   async deletePath(host: HostItem, path: string): Promise<SftpActionResult> {
+    if (path === '/') {
+      return { ok: false, error: '拒绝删除根目录 /' };
+    }
     const state: SandboxState = MockShellTransport.getOrCreateState(host);
     if (!state.files.has(path)) {
       return { ok: false, error: '目标不存在' };

@@ -2,7 +2,7 @@ import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, HOST_GROUPS, PAGE_SIZE, ProbeRouteParams, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
-import { copyToClipboard, delayMs, showToast } from '../../common/Utils';
+import { copyToClipboard, formatErrorMessage, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { HostItem, createDefaultHost } from '../../model/HostModel';
@@ -23,17 +23,18 @@ export struct HostListTab {
   @State errorMsg: string = '';
   @State hasMore: boolean = true;
   @State offsetCount: number = 0;
+  @State totalHostCount: number = 0;
 
   private editingTarget: HostItem = createDefaultHost();
   private editingIsEdit: boolean = false;
   private dialogController: CustomDialogController | null = null;
 
   aboutToAppear(): void {
-    this.loadInitial();
+    this.loadInitial(false);
   }
 
   onTickChanged(): void {
-    this.loadInitial();
+    this.loadInitial(true);
   }
 
   private palette(): ThemePalette {
@@ -50,15 +51,17 @@ export struct HostListTab {
         sshCnt += 1;
       }
     }
-    return `当前列表 ${this.hosts.length} 台 · 沙箱 ${sandboxCnt} · SSH ${sshCnt}`;
+    const totalSuffix: string = this.totalHostCount > this.hosts.length ? `共 ${this.totalHostCount} 台 · ` : '';
+    return `${totalSuffix}已显示 ${this.hosts.length} 台 · 沙箱 ${sandboxCnt} · SSH ${sshCnt}`;
   }
 
-  async loadInitial(): Promise<void> {
-    this.isLoading = true;
+  async loadInitial(silent: boolean = false): Promise<void> {
+    if (!silent) {
+      this.isLoading = true;
+    }
     this.hasError = false;
     try {
       const simError: boolean = await PrefsHelper.getInstance().getSimulateLoadError();
-      await delayMs(200);
       if (simError) {
         this.hasError = true;
         this.errorMsg = '已开启「模拟加载异常」，可前往「我的 -> 关于 -> 开发者选项」关闭或点击重试。';
@@ -66,13 +69,15 @@ export struct HostListTab {
         this.isRefreshing = false;
         return;
       }
-      const rows: HostItem[] = await HostDao.queryPage(this.selectedGroup, 0, PAGE_SIZE);
+      const fetchLimit: number = silent && this.hosts.length > PAGE_SIZE ? this.hosts.length : PAGE_SIZE;
+      const rows: HostItem[] = await HostDao.queryPage(this.selectedGroup, 0, fetchLimit);
+      this.totalHostCount = await HostDao.count();
       this.hosts = rows;
       this.offsetCount = rows.length;
-      this.hasMore = rows.length === PAGE_SIZE;
+      this.hasMore = rows.length === fetchLimit;
     } catch (err) {
       this.hasError = true;
-      this.errorMsg = `读取主机列表异常: ${JSON.stringify(err)}`;
+      this.errorMsg = `读取主机列表异常: ${formatErrorMessage(err, '数据库读取失败')}`;
     } finally {
       this.isLoading = false;
       this.isRefreshing = false;

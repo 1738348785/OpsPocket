@@ -1,9 +1,8 @@
 import { router } from '@kit.ArkUI';
-import { BusinessError } from '@kit.BasicServicesKit';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, Routes } from '../../common/Constants';
 import { THEME_KEY, ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
-import { copyToClipboard, showToast } from '../../common/Utils';
+import { copyToClipboard, formatErrorMessage, showToast } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
 import { CommandBugDao } from '../../database/CommandBugDao';
 import { HostDao } from '../../database/HostDao';
@@ -11,7 +10,7 @@ import { PrefsHelper } from '../../database/PrefsHelper';
 import { RdbHelper } from '../../database/RdbHelper';
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
 import { ProfileInfo } from '../../model/AgentModel';
-import { ImportBackupDialog, ProfileEditDialog } from '../../components/EditConfirmDialog';
+import { ConfirmActionDialog, ImportBackupDialog, ProfileEditDialog } from '../../components/EditConfirmDialog';
 
 @Component
 export struct ProfileTab {
@@ -28,11 +27,13 @@ export struct ProfileTab {
   @State chatCount: number = 0;
   @State toolCount: number = 0;
   @State fontSize: number = 13;
-  @State runMode: string = 'sandbox';
+  @State sshLiveMode: boolean = false;
+  @State aiLiveMode: boolean = false;
   @State backupPreview: string = '';
 
   private profileDialog: CustomDialogController | null = null;
   private importDialog: CustomDialogController | null = null;
+  private resetConfirmDialog: CustomDialogController | null = null;
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
@@ -51,7 +52,8 @@ export struct ProfileTab {
       const prefs: PrefsHelper = PrefsHelper.getInstance();
       this.profile = await prefs.getProfileInfo();
       this.fontSize = await prefs.getTerminalFontSize();
-      this.runMode = await prefs.getRunMode();
+      this.sshLiveMode = await prefs.getSshLiveMode();
+      this.aiLiveMode = await prefs.getAiLiveMode();
     } catch (_err) {
       // Ignore prefs read failure
     }
@@ -89,15 +91,31 @@ export struct ProfileTab {
             await this.loadProfileData();
             showToast(summary);
           } catch (err) {
-            const e: BusinessError = err as BusinessError;
-            const msg: string = e.message !== undefined && e.message !== '' ? e.message : JSON.stringify(err);
-            showToast(`导入失败：${msg}`);
+            showToast(`导入失败：${formatErrorMessage(err, '导入格式异常')}`);
           }
         }
       }),
       autoCancel: true
     });
     this.importDialog.open();
+  }
+
+  private openResetConfirmDialog(): void {
+    this.resetConfirmDialog = new CustomDialogController({
+      builder: ConfirmActionDialog({
+        title: '确认恢复预置数据',
+        message: '该操作会清空当前所有自定义主机、指令、排错日志、对话和工具历史并重置为初始演练样本，是否继续？',
+        confirmLabel: '确认重置',
+        isDanger: true,
+        onConfirm: async () => {
+          await RdbHelper.getInstance().resetToSeedData();
+          await this.loadProfileData();
+          showToast('已重置为初始预置数据');
+        }
+      }),
+      autoCancel: true
+    });
+    this.resetConfirmDialog.open();
   }
 
   build() {
@@ -347,21 +365,45 @@ export struct ProfileTab {
       Column({ space: 0 }) {
         Row({ space: 12 }) {
           Column({ space: 2 }) {
-            Text('真实联机模式')
+            Text('真实 SSH 网关模式')
               .fontSize(14)
               .fontColor(this.palette().textPrimary)
-            Text('关闭时使用本地沙箱与离线引擎')
+            Text('关闭时 SSH 主机也使用本地沙箱演练')
               .fontSize(11)
               .fontColor(this.palette().textMuted)
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
 
-          Toggle({ type: ToggleType.Switch, isOn: this.runMode === 'live' })
+          Toggle({ type: ToggleType.Switch, isOn: this.sshLiveMode })
             .onChange(async (isOn: boolean) => {
-              this.runMode = isOn ? 'live' : 'sandbox';
-              await PrefsHelper.getInstance().setRunMode(this.runMode);
-              showToast(isOn ? '已切换为真实联机模式' : '已切换为本地沙箱模式');
+              this.sshLiveMode = isOn;
+              await PrefsHelper.getInstance().setSshLiveMode(isOn);
+              showToast(isOn ? '已开启真实 SSH 网关连接' : '已切换为本地沙箱终端');
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+
+        Divider().color(this.palette().border).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+        Row({ space: 12 }) {
+          Column({ space: 2 }) {
+            Text('AI Agent 云端模式')
+              .fontSize(14)
+              .fontColor(this.palette().textPrimary)
+            Text('关闭时使用本地离线命令引擎')
+              .fontSize(11)
+              .fontColor(this.palette().textMuted)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          Toggle({ type: ToggleType.Switch, isOn: this.aiLiveMode })
+            .onChange(async (isOn: boolean) => {
+              this.aiLiveMode = isOn;
+              await PrefsHelper.getInstance().setAiLiveMode(isOn);
+              showToast(isOn ? '已开启 AI 云端大模型模式' : '已切换为本地离线引擎');
             })
         }
         .width('100%')
@@ -500,10 +542,8 @@ export struct ProfileTab {
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-        .onClick(async () => {
-          await RdbHelper.getInstance().resetToSeedData();
-          await this.loadProfileData();
-          showToast('已重置为初始预置数据');
+        .onClick(() => {
+          this.openResetConfirmDialog();
         })
 
         if (this.backupPreview !== '') {

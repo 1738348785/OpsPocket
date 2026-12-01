@@ -2,7 +2,7 @@ import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
-import { delayMs, formatBytes, showToast } from '../../common/Utils';
+import { formatBytes, formatErrorMessage, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { HostItem, createDefaultHost } from '../../model/HostModel';
@@ -13,6 +13,7 @@ import { WsSshTransport } from '../../services/WsSshTransport';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
 import {
   ChmodPathDialog,
+  ConfirmActionDialog,
   MkdirDialog,
   NewFileDialog,
   RenamePathDialog,
@@ -36,6 +37,8 @@ struct SftpPage {
   @State host: HostItem = createDefaultHost();
   @State currentPath: string = '/var/log';
   @State files: RemoteFileItem[] = [];
+  @State filteredFiles: RemoteFileItem[] = [];
+  @State breadcrumbs: BreadcrumbSegment[] = [{ label: '/', targetPath: '/' }];
   @State filterText: string = '';
   @State sortMode: string = 'name';
   @State isLoading: boolean = true;
@@ -49,6 +52,7 @@ struct SftpPage {
   private newFileDialog: CustomDialogController | null = null;
   private renameDialog: CustomDialogController | null = null;
   private chmodDialog: CustomDialogController | null = null;
+  private deleteDialog: CustomDialogController | null = null;
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
@@ -73,23 +77,24 @@ struct SftpPage {
     if (found !== null) {
       this.host = found;
     }
-    const runMode: string = await PrefsHelper.getInstance().getRunMode();
-    if (this.host.mode === 'ssh' && runMode === 'live') {
+    const sshLive: boolean = await PrefsHelper.getInstance().getSshLiveMode();
+    if (this.host.mode === 'ssh' && sshLive) {
       this.transport = new WsSshTransport();
       this.currentPath = '/';
     } else {
       this.transport = new MockShellTransport();
       this.currentPath = '/var/log';
     }
+    this.recomputeBreadcrumbs();
     await this.loadDirectory();
   }
 
   async loadDirectory(): Promise<void> {
     this.isLoading = true;
     this.hasError = false;
+    this.recomputeBreadcrumbs();
     try {
       const simError: boolean = await PrefsHelper.getInstance().getSimulateLoadError();
-      await delayMs(180);
       if (simError) {
         this.hasError = true;
         this.errorMsg = '模拟 SFTP 目录读取失败，请点击重试或关闭模拟开关。';
@@ -97,19 +102,21 @@ struct SftpPage {
       }
       const list: RemoteFileItem[] = await this.transport.listDir(this.host, this.currentPath);
       this.files = list;
+      this.recomputeFilteredFiles();
     } catch (err) {
       this.hasError = true;
-      this.errorMsg = `SFTP 列目录失败: ${JSON.stringify(err)}`;
+      this.errorMsg = `SFTP 列目录失败: ${formatErrorMessage(err, '连接或读取异常')}`;
     } finally {
       this.isLoading = false;
       this.isRefreshing = false;
     }
   }
 
-  private getBreadcrumbs(): BreadcrumbSegment[] {
+  private recomputeBreadcrumbs(): void {
     const segs: BreadcrumbSegment[] = [{ label: '/', targetPath: '/' }];
     if (this.currentPath === '/') {
-      return segs;
+      this.breadcrumbs = segs;
+      return;
     }
     const parts: string[] = this.currentPath.split('/');
     let acc: string = '';
@@ -120,10 +127,10 @@ struct SftpPage {
       acc += `/${parts[i]}`;
       segs.push({ label: parts[i], targetPath: acc });
     }
-    return segs;
+    this.breadcrumbs = segs;
   }
 
-  private getFilteredFiles(): RemoteFileItem[] {
+  private recomputeFilteredFiles(): void {
     const kw: string = this.filterText.trim().toLowerCase();
     const res: RemoteFileItem[] = [];
     for (let i = 0; i < this.files.length; i++) {
@@ -146,7 +153,7 @@ struct SftpPage {
       }
       return a.name.localeCompare(b.name);
     });
-    return res;
+    this.filteredFiles = res;
   }
 
   private goParentDir(): void {
@@ -231,6 +238,12 @@ struct SftpPage {
     this.newFileDialog = new CustomDialogController({
       builder: NewFileDialog({
         onConfirm: async (fileName: string) => {
+          for (let i = 0; i < this.files.length; i++) {
+            if (this.files[i].name === fileName) {
+              showToast('同名文件或目录已存在，请直接点击编辑或更换名称');
+              return;
+            }
+          }
           const target: string = this.currentPath === '/' ? `/${fileName}` : `${this.currentPath}/${fileName}`;
           const res: SftpActionResult = await this.transport.writeFile(this.host, target, '');
           if (res.ok) {
@@ -244,6 +257,29 @@ struct SftpPage {
       autoCancel: true
     });
     this.newFileDialog.open();
+  }
+
+  private openDeleteConfirmDialog(item: RemoteFileItem): void {
+    const kindLabel: string = item.isDir ? '目录' : '文件';
+    this.deleteDialog = new CustomDialogController({
+      builder: ConfirmActionDialog({
+        title: `确认删除${kindLabel}`,
+        message: `确定要删除「${item.path}」吗？${item.isDir ? '沙箱模式下将级联移除其下所有内容，' : ''}该操作不可撤销。`,
+        confirmLabel: '确认删除',
+        isDanger: true,
+        onConfirm: async () => {
+          const delRes: SftpActionResult = await this.transport.deletePath(this.host, item.path);
+          if (delRes.ok) {
+            showToast(`已删除 ${item.name}`);
+            await this.loadDirectory();
+          } else {
+            showToast(delRes.error !== '' ? delRes.error : '删除失败');
+          }
+        }
+      }),
+      autoCancel: true
+    });
+    this.deleteDialog.open();
   }
 
   private openRenameDialog(item: RemoteFileItem): void {
@@ -349,7 +385,7 @@ struct SftpPage {
 
           Scroll() {
             Row({ space: 4 }) {
-              ForEach(this.getBreadcrumbs(), (seg: BreadcrumbSegment, idx: number) => {
+              ForEach(this.breadcrumbs, (seg: BreadcrumbSegment, idx: number) => {
                 Row({ space: 4 }) {
                   if (idx > 0) {
                     Text('›').fontSize(12).fontColor(this.palette().textMuted)
@@ -382,6 +418,7 @@ struct SftpPage {
           .backgroundColor(this.palette().bgCard)
           .onChange((val: string) => {
             this.filterText = val;
+            this.recomputeFilteredFiles();
           })
 
         Row({ space: 6 }) {
@@ -397,10 +434,11 @@ struct SftpPage {
               .fontColor(this.sortMode === modeKey ? Color.White : this.palette().textSecondary)
               .onClick(() => {
                 this.sortMode = modeKey;
+                this.recomputeFilteredFiles();
               })
           }, (modeKey: string) => modeKey)
           Blank()
-          Text(`${this.getFilteredFiles().length} 项`)
+          Text(`${this.filteredFiles.length} 项`)
             .fontSize(11)
             .fontColor(this.palette().textMuted)
         }
@@ -419,7 +457,7 @@ struct SftpPage {
         })
       } else {
         Refresh({ refreshing: $$this.isRefreshing }) {
-          if (this.getFilteredFiles().length === 0) {
+          if (this.filteredFiles.length === 0) {
             List() {
               ListItem() {
                 EmptyStateView({
@@ -428,6 +466,7 @@ struct SftpPage {
                   actionLabel: this.filterText.trim() !== '' ? '清空过滤' : '',
                   onAction: () => {
                     this.filterText = '';
+                    this.recomputeFilteredFiles();
                   }
                 })
               }
@@ -436,7 +475,7 @@ struct SftpPage {
             .height('100%')
           } else {
             List({ space: 8 }) {
-              ForEach(this.getFilteredFiles(), (item: RemoteFileItem) => {
+              ForEach(this.filteredFiles, (item: RemoteFileItem) => {
                 ListItem() {
                   Column({ space: 8 }) {
                     Row({ space: 10 }) {
@@ -502,14 +541,8 @@ struct SftpPage {
                         .fontSize(11)
                         .backgroundColor(this.palette().dangerBg)
                         .fontColor(AppColors.DANGER)
-                        .onClick(async () => {
-                          const delRes: SftpActionResult = await this.transport.deletePath(this.host, item.path);
-                          if (delRes.ok) {
-                            showToast(`已删除 ${item.name}`);
-                            await this.loadDirectory();
-                          } else {
-                            showToast(delRes.error);
-                          }
+                        .onClick(() => {
+                          this.openDeleteConfirmDialog(item);
                         })
                     }
                     .width('100%')

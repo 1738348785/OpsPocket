@@ -42,6 +42,23 @@ export class ChatDao {
     return all.slice(all.length - limit);
   }
 
+  static async queryRecentAll(limit: number = 10): Promise<ChatMessageItem[]> {
+    const store: relationalStore.RdbStore = RdbHelper.getInstance().getStore();
+    const list: ChatMessageItem[] = [];
+    const rs: relationalStore.ResultSet = await store.querySql(
+      'SELECT * FROM chat_message ORDER BY created_at DESC, id DESC LIMIT ?',
+      [limit]
+    );
+    try {
+      while (rs.goToNextRow()) {
+        list.push(ChatDao.readRow(rs));
+      }
+    } finally {
+      rs.close();
+    }
+    return list;
+  }
+
   static async listSessions(): Promise<ChatSessionSummary[]> {
     const store: relationalStore.RdbStore = RdbHelper.getInstance().getStore();
     const rs: relationalStore.ResultSet = await store.querySql(
@@ -76,7 +93,7 @@ export class ChatDao {
 
   static async renameSession(oldSessionId: string, newTitle: string): Promise<boolean> {
     const cleanNew: string = newTitle.trim();
-    if (cleanNew === '' || cleanNew === '默认运维会话' && oldSessionId === 'default') {
+    if (cleanNew === '' || cleanNew === 'default' || cleanNew === '默认运维会话') {
       return false;
     }
     if (cleanNew === oldSessionId) {

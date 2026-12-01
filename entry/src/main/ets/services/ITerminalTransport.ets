@@ -14,6 +14,7 @@ export interface ITerminalTransport {
   sendRaw(data: string): Promise<void>;
   resize(cols: number, rows: number): Promise<void>;
   autocomplete(prefix: string): Promise<string>;
+  shouldEchoCommand(): boolean;
   isConnected(): boolean;
   getCwd(): string;
   listDir(host: HostItem, path: string): Promise<RemoteFileItem[]>;

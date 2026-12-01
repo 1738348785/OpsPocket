@@ -14,8 +14,8 @@ struct ModelConfigPage {
   @StorageProp('darkMode') isDark: boolean = false;
   @State models: ModelProfileItem[] = [];
   @State activeModelId: string = '';
-  @State runMode: string = 'sandbox';
-  @State isTesting: boolean = false;
+  @State aiLiveMode: boolean = false;
+  @State testingCardId: string = '';
   @State testResult: string = '';
   @State fetchingCardId: string = '';
   @State expandedCardId: string = '';
@@ -35,7 +35,7 @@ struct ModelConfigPage {
     const prefs: PrefsHelper = PrefsHelper.getInstance();
     this.models = await prefs.getModels();
     this.activeModelId = await prefs.getActiveModelId();
-    this.runMode = await prefs.getRunMode();
+    this.aiLiveMode = await prefs.getAiLiveMode();
   }
 
   private openModelDialog(target: ModelProfileItem, isCreate: boolean): void {
@@ -209,8 +209,8 @@ struct ModelConfigPage {
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.palette().textPrimary)
               Text(
-                this.runMode === 'live'
-                  ? '已开启：将请求当前启用的 OpenAI 兼容接口'
+                this.aiLiveMode
+                  ? '已开启：将请求当前启用的 OpenAI 兼容接口（不影响终端沙箱设置）'
                   : '未开启：当前使用本地离线引擎，配好接口与模型后可在此打开'
               )
                 .fontSize(11)
@@ -219,11 +219,11 @@ struct ModelConfigPage {
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
 
-            Toggle({ type: ToggleType.Switch, isOn: this.runMode === 'live' })
+            Toggle({ type: ToggleType.Switch, isOn: this.aiLiveMode })
               .onChange(async (isOn: boolean) => {
-                this.runMode = isOn ? 'live' : 'sandbox';
-                await PrefsHelper.getInstance().setRunMode(this.runMode);
-                showToast(isOn ? '已切换为真实云端模式' : '已切换为本地离线模式');
+                this.aiLiveMode = isOn;
+                await PrefsHelper.getInstance().setAiLiveMode(isOn);
+                showToast(isOn ? '已切换为云端大模型模式' : '已切换为本地离线引擎');
               })
           }
           .width('100%')
@@ -327,17 +327,17 @@ struct ModelConfigPage {
                     this.openModelDialog(item, false);
                   })
 
-                Button(this.isTesting ? '测试中' : '测连通')
+                Button(this.testingCardId === item.id ? '测试中' : '测连通')
                   .height(34)
                   .fontSize(12)
-                  .enabled(!this.isTesting)
+                  .enabled(this.testingCardId === '')
                   .backgroundColor(this.palette().bgInput)
                   .fontColor(this.palette().textPrimary)
                   .onClick(async () => {
-                    this.isTesting = true;
+                    this.testingCardId = item.id;
                     this.testResult = '正在发起连通性探测...';
                     const msg: string = await AgentService.testModelConnectivity(item);
-                    this.isTesting = false;
+                    this.testingCardId = '';
                     this.testResult = `${item.name}: ${msg}`;
                     showToast(msg);
                   })
@@ -436,8 +436,8 @@ struct ModelConfigPage {
             .shadow(getCardShadow(this.isDark))
             .alignItems(HorizontalAlign.Start)
           }, (item: ModelProfileItem) => {
-            const cnt: number = item.cachedModels !== undefined ? item.cachedModels.length : 0;
-            return `${item.id}_${item.name}_${item.apiKey}_${item.baseUrl}_${item.modelName}_${item.temperature}_${cnt}`;
+            const cachedStr: string = item.cachedModels !== undefined ? item.cachedModels.join(',') : '';
+            return `${item.id}_${item.name}_${item.apiKey}_${item.baseUrl}_${item.modelName}_${item.temperature}_${cachedStr}`;
           })
 
           if (this.testResult !== '') {

@@ -2,7 +2,7 @@ import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, PAGE_SIZE, Routes, SNIPPET_CATEGORIES, SnippetRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
-import { copyToClipboard, delayMs, showToast } from '../../common/Utils';
+import { copyToClipboard, formatErrorMessage, showToast } from '../../common/Utils';
 import { CommandBugDao } from '../../database/CommandBugDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { BugStatus, CommandBugItem, EntryKind } from '../../model/CommandBugModel';
@@ -29,36 +29,38 @@ export struct SnippetBugTab {
   }
 
   aboutToAppear(): void {
-    this.loadInitial();
+    this.loadInitial(false);
   }
 
   onTickChanged(): void {
-    this.loadInitial();
+    this.loadInitial(true);
   }
 
-  async loadInitial(): Promise<void> {
-    this.isLoading = true;
+  async loadInitial(silent: boolean = false): Promise<void> {
+    if (!silent) {
+      this.isLoading = true;
+    }
     this.hasError = false;
     try {
       const simError: boolean = await PrefsHelper.getInstance().getSimulateLoadError();
-      await delayMs(180);
       if (simError) {
         this.hasError = true;
         this.errorMsg = '模拟加载失败已触发，可点击重试或前往「我的 -> 关于 -> 开发者选项」关闭。';
         return;
       }
+      const fetchLimit: number = silent && this.items.length > PAGE_SIZE ? this.items.length : PAGE_SIZE;
       const rows: CommandBugItem[] = await CommandBugDao.queryPage(
         this.currentKind,
         this.selectedCategory,
         0,
-        PAGE_SIZE
+        fetchLimit
       );
       this.items = rows;
       this.offsetCount = rows.length;
-      this.hasMore = rows.length === PAGE_SIZE;
+      this.hasMore = rows.length === fetchLimit;
     } catch (err) {
       this.hasError = true;
-      this.errorMsg = `查询知识库异常: ${JSON.stringify(err)}`;
+      this.errorMsg = `查询知识库异常: ${formatErrorMessage(err, '数据库查询失败')}`;
     } finally {
       this.isLoading = false;
       this.isRefreshing = false;

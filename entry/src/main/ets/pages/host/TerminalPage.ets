@@ -141,15 +141,15 @@ struct TerminalPage {
     await this.transport.disconnect();
     this.pendingLine = null;
     this.lastConnectError = '';
-    const runMode: string = await PrefsHelper.getInstance().getRunMode();
-    if (!forceSandbox && this.host.mode === 'ssh' && runMode === 'live') {
+    const sshLive: boolean = await PrefsHelper.getInstance().getSshLiveMode();
+    if (!forceSandbox && this.host.mode === 'ssh' && sshLive) {
       this.transport = new WsSshTransport();
     } else {
       this.transport = new MockShellTransport();
       if (forceSandbox) {
         this.appendOutput('[演练切换] 已以本地仿真沙箱接管当前会话（不影响原有 SSH 凭据）。\n');
       } else if (this.host.mode === 'ssh') {
-        this.appendOutput('[提示] 当前处于离线沙箱模式，如需真实 SSH 请在「我的」切为联机模式并启动 ssh-bridge。\n');
+        this.appendOutput('[提示] 当前处于离线沙箱模式，如需真实 SSH 请在「我的」打开真实 SSH 联机并启动 ssh-bridge。\n');
       }
     }
 
@@ -211,7 +211,9 @@ struct TerminalPage {
   }
 
   private forceRunCommand(cmd: string): void {
-    this.appendOutput(`${this.host.username}@${this.host.name}:${this.transport.getCwd()}$ ${cmd}\n`);
+    if (this.transport.shouldEchoCommand()) {
+      this.appendOutput(`${this.host.username}@${this.host.name}:${this.transport.getCwd()}$ ${cmd}\n`);
+    }
     this.cmdInput = '';
     this.transport.sendCommand(cmd);
   }
@@ -256,7 +258,11 @@ struct TerminalPage {
     if (this.pendingLine !== null) {
       recentLines.push(this.pendingLine.text);
     }
-    const ctxText: string = extraContext !== '' ? extraContext : recentLines.join('\n');
+    const rawCtx: string = extraContext !== '' ? extraContext : recentLines.join('\n');
+    const maxCtxChars: number = 8000;
+    const ctxText: string = rawCtx.length > maxCtxChars
+      ? `[日志过长，已自动截取末尾 ${maxCtxChars} 字符]\n${rawCtx.slice(-maxCtxChars)}`
+      : rawCtx;
     const reply: AgentReply = await AgentService.askAgent(customPrompt, ctxText);
     this.aiThinking = false;
     if (!reply.ok) {
@@ -411,15 +417,17 @@ struct TerminalPage {
               .fontFamily('monospace')
               .fontColor(line.color)
               .textAlign(TextAlign.Start)
+              .copyOption(CopyOptions.LocalDevice)
           }, (line: TerminalLine) => `${line.id}`)
 
-          if (this.pendingLine !== null) {
+          if (this.pendingLine !== null && this.pendingLine.text !== '') {
             Text(this.pendingLine.text)
               .width('100%')
               .fontSize(this.fontSize)
               .fontFamily('monospace')
               .fontColor(this.pendingLine.color)
               .textAlign(TextAlign.Start)
+              .copyOption(CopyOptions.LocalDevice)
           }
         }
         .width('100%')

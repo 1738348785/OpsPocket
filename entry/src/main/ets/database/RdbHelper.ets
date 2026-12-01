@@ -1,5 +1,6 @@
 import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
+import { MockShellTransport } from '../services/MockShellTransport';
 
 const STORE_CONFIG: relationalStore.StoreConfig = {
   name: 'OpsPocket.db',
@@ -67,6 +68,7 @@ interface ExportHostEntry {
   privateKey: string;
   groupName: string;
   remark: string;
+  isPinned?: boolean;
 }
 
 interface ExportSnippetEntry {
@@ -76,6 +78,7 @@ interface ExportSnippetEntry {
   commandText: string;
   note: string;
   status: string;
+  isFavorite?: boolean;
 }
 
 interface ExportTablesCount {
@@ -104,6 +107,7 @@ interface ImportHostEntry {
   privateKey?: string;
   groupName?: string;
   remark?: string;
+  isPinned?: boolean;
 }
 
 interface ImportSnippetEntry {
@@ -113,6 +117,7 @@ interface ImportSnippetEntry {
   commandText?: string;
   note?: string;
   status?: string;
+  isFavorite?: boolean;
 }
 
 interface ImportBackupPayload {
@@ -172,23 +177,17 @@ export class RdbHelper {
 
   async seedIfEmpty(): Promise<void> {
     const store: relationalStore.RdbStore = this.getStore();
-    const rs: relationalStore.ResultSet = await store.querySql('SELECT COUNT(*) AS cnt FROM host_item');
-    let hostCount: number = 0;
-    try {
-      if (rs.goToFirstRow()) {
-        const idx: number = rs.getColumnIndex('cnt');
-        hostCount = rs.getLong(idx >= 0 ? idx : 0);
-      }
-    } finally {
-      rs.close();
-    }
-    if (hostCount === 0) {
+    const hostCount: number = await this.countTable(store, 'host_item');
+    const snippetCount: number = await this.countTable(store, 'snippet_bug_item');
+    const chatCount: number = await this.countTable(store, 'chat_message');
+    if (hostCount === 0 && snippetCount === 0 && chatCount === 0) {
       await this.insertSeedData();
     }
   }
 
   async resetToSeedData(): Promise<void> {
     const store: relationalStore.RdbStore = this.getStore();
+    MockShellTransport.clearSandboxes();
     await store.executeSql('DELETE FROM host_item');
     await store.executeSql('DELETE FROM snippet_bug_item');
     await store.executeSql('DELETE FROM chat_message');
@@ -218,7 +217,8 @@ export class RdbHelper {
           password: rawPwd !== '' ? '***MASKED***' : '',
           privateKey: rawKey !== '' ? '***PRIVATE_KEY_MASKED***' : '',
           groupName: rsHosts.getString(rsHosts.getColumnIndex('group_name')),
-          remark: rsHosts.getString(rsHosts.getColumnIndex('remark'))
+          remark: rsHosts.getString(rsHosts.getColumnIndex('remark')),
+          isPinned: rsHosts.getLong(rsHosts.getColumnIndex('is_pinned')) === 1
         });
       }
     } finally {
@@ -235,7 +235,8 @@ export class RdbHelper {
           category: rsSnip.getString(rsSnip.getColumnIndex('category')),
           commandText: rsSnip.getString(rsSnip.getColumnIndex('command_text')),
           note: rsSnip.getString(rsSnip.getColumnIndex('note')),
-          status: rsSnip.getString(rsSnip.getColumnIndex('status'))
+          status: rsSnip.getString(rsSnip.getColumnIndex('status')),
+          isFavorite: rsSnip.getLong(rsSnip.getColumnIndex('is_favorite')) === 1
         });
       }
     } finally {
@@ -337,6 +338,7 @@ export class RdbHelper {
           ? item.groupName.trim()
           : (mode === 'sandbox' ? '仿真沙箱' : '云服务器');
         const remark: string = typeof item.remark === 'string' ? item.remark : '';
+        const isPinned: number = item.isPinned === true ? 1 : 0;
 
         const bucket: relationalStore.ValuesBucket = {
           'name': name,
@@ -349,7 +351,7 @@ export class RdbHelper {
           'private_key': privateKey,
           'group_name': groupName,
           'remark': remark,
-          'is_pinned': 0,
+          'is_pinned': isPinned,
           'updated_at': now
         };
         await store.insert('host_item', bucket);
@@ -379,6 +381,7 @@ export class RdbHelper {
           : 'Linux';
         const note: string = typeof snip.note === 'string' ? snip.note : '';
         const status: string = kind === 'bug' && snip.status === 'open' ? 'open' : 'resolved';
+        const isFavorite: number = snip.isFavorite === true ? 1 : 0;
 
         const bucket: relationalStore.ValuesBucket = {
           'kind': kind,
@@ -387,7 +390,7 @@ export class RdbHelper {
           'command_text': commandText,
           'note': note,
           'status': status,
-          'is_favorite': 0,
+          'is_favorite': isFavorite,
           'updated_at': now
         };
         await store.insert('snippet_bug_item', bucket);

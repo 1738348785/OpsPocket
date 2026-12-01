@@ -1,7 +1,22 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { parseAnsiTextToLines, appendAnsiStreamChunk } from '../main/ets/common/AnsiParser';
-import { formatBytes, isDangerousCommand, padTwo } from '../main/ets/common/Utils';
-import { isLocalApiEndpoint, normalizeBaseUrl, parseModelIdsFromJson } from '../main/ets/model/AgentModel';
+import {
+  computeBaseSummaryText,
+  formatBaseValue,
+  fromBase64,
+  ipToInt,
+  parseBaseInput,
+  parseLocalDateTimeMs,
+  toBase64
+} from '../main/ets/common/CalcUtils';
+import { formatBytes, formatErrorMessage, isDangerousCommand, padTwo } from '../main/ets/common/Utils';
+import {
+  extractHostPortFromText,
+  extractShellCommandFromText,
+  isLocalApiEndpoint,
+  normalizeBaseUrl,
+  parseModelIdsFromJson
+} from '../main/ets/model/AgentModel';
 
 export default function localUnitTest() {
   describe('OpsPocketLocalUnitTest', () => {
@@ -15,25 +30,39 @@ export default function localUnitTest() {
       expect(formatBytes(2048)).assertEqual('2.0 KB');
     });
 
-    it('isDangerousCommandDetectsBlacklist', 0, () => {
+    it('formatErrorMessageExtractsErrorMessage', 0, () => {
+      expect(formatErrorMessage(new Error('SFTP timeout'))).assertEqual('SFTP timeout');
+      expect(formatErrorMessage('plain err')).assertEqual('plain err');
+      expect(formatErrorMessage(undefined, 'fallback')).assertEqual('fallback');
+    });
+
+    it('isDangerousCommandDetectsBlacklistAndVariants', 0, () => {
       expect(isDangerousCommand('rm -rf /var/log').length > 0).assertTrue();
+      expect(isDangerousCommand('rm  -r -f /var/log').length > 0).assertTrue();
+      expect(isDangerousCommand('chmod -R 777 /').length > 0).assertTrue();
       expect(isDangerousCommand('ls -la').length).assertEqual(0);
     });
 
-    it('parseAnsiTextStripsEscapeSequences', 0, () => {
+    it('parseAnsiTextStripsEscapeSequencesAndHandlesCr', 0, () => {
       const lines = parseAnsiTextToLines('\x1b[32m[OK] nginx running\x1b[0m\n', 1);
       expect(lines.length).assertEqual(1);
       expect(lines[0].text).assertEqual('[OK] nginx running');
+
+      const crLines = parseAnsiTextToLines('10%\r\x1b[K50%\r\x1b[K100%\n', 1);
+      expect(crLines.length).assertEqual(1);
+      expect(crLines[0].text).assertEqual('100%');
     });
 
-    it('appendAnsiStreamChunkBuffersPartialLine', 0, () => {
-      const first = appendAnsiStreamChunk('hello ', null, 1);
+    it('appendAnsiStreamChunkPreservesColorAcrossChunks', 0, () => {
+      const first = appendAnsiStreamChunk('\x1b[31merror: ', null, 1);
       expect(first.completedLines.length).assertEqual(0);
-      expect(first.pendingLine?.text).assertEqual('hello ');
+      expect(first.pendingLine?.text).assertEqual('error: ');
+      expect(first.pendingLine?.color).assertEqual('#FCA5A5');
 
-      const second = appendAnsiStreamChunk('world\n', first.pendingLine, first.nextId);
+      const second = appendAnsiStreamChunk('failed\n', first.pendingLine, first.nextId);
       expect(second.completedLines.length).assertEqual(1);
-      expect(second.completedLines[0].text).assertEqual('hello world');
+      expect(second.completedLines[0].text).assertEqual('error: failed');
+      expect(second.completedLines[0].color).assertEqual('#FCA5A5');
       expect(second.pendingLine).assertNull();
     });
 
@@ -56,6 +85,37 @@ export default function localUnitTest() {
       expect(parsedOllama.length).assertEqual(2);
       expect(parsedOllama[0]).assertEqual('llama3.3:latest');
       expect(parsedOllama[1]).assertEqual('qwen3:14b');
+    });
+
+    it('extractShellCommandSkipsCommentsAndJoinsChains', 0, () => {
+      const md: string = '请执行：\n```bash\n# 先校验配置\nnginx -t &&\nsystemctl reload nginx\n```';
+      expect(extractShellCommandFromText(md)).assertEqual('nginx -t && systemctl reload nginx');
+    });
+
+    it('extractHostPortIgnoresTimestamps', 0, () => {
+      const log: string = '2026/11/30 02:18:04 [error] connect() failed upstream: 127.0.0.1:8080';
+      const hit = extractHostPortFromText('帮我探测下端口通不通', log);
+      expect(hit !== null).assertTrue();
+      expect(hit?.host).assertEqual('127.0.0.1');
+      expect(hit?.port).assertEqual(8080);
+    });
+
+    it('calcUtilsValidatesIpAndHandlesFullBasesAndUtf8', 0, () => {
+      expect(ipToInt('192abc.168.1.1')).assertEqual(-1);
+      expect(ipToInt('192.168.1.100') >= 0).assertTrue();
+
+      expect(parseBaseInput('-0xFF', 'HEX')).assertEqual(-255);
+      expect(formatBaseValue(255, 'HEX')).assertEqual('FF');
+      const baseSummary: string = computeBaseSummaryText('100000', 'DEC');
+      expect(baseSummary.includes('0x186A0')).assertTrue();
+      expect(baseSummary.includes('溢出')).assertTrue();
+
+      const emojiB64: string = toBase64('🚀Ops');
+      expect(fromBase64(emojiB64)).assertEqual('🚀Ops');
+      expect(fromBase64('AA=A').startsWith('[错误]')).assertTrue();
+
+      expect(parseLocalDateTimeMs('2026-11-30')).assertEqual(parseLocalDateTimeMs('2026-11-30 00:00:00'));
+      expect(isNaN(parseLocalDateTimeMs('2026-02-30'))).assertTrue();
     });
   });
 }

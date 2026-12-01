@@ -1,5 +1,6 @@
 import { http, webSocket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { formatErrorMessage } from '../common/Utils';
 import { HostItem } from '../model/HostModel';
 import { RemoteFileItem, SftpActionResult, SftpReadResult } from '../model/SftpModel';
 import { PrefsHelper } from '../database/PrefsHelper';
@@ -76,18 +77,24 @@ interface BridgeHealthResponse {
 export class WsSshTransport implements ITerminalTransport {
   private ws: webSocket.WebSocket | null = null;
   private connected: boolean = false;
+  private hasPendingPtyLine: boolean = false;
   private callbacks: TransportCallbacks | null = null;
 
   async connect(host: HostItem, callbacks: TransportCallbacks): Promise<void> {
     this.callbacks = callbacks;
+    this.hasPendingPtyLine = false;
     const prefs: PrefsHelper = PrefsHelper.getInstance();
     const bridgeBase: string = await prefs.getBridgeUrl();
     const token: string = await prefs.getBridgeToken();
     const cleanBase: string = bridgeBase.endsWith('/') ? bridgeBase.substring(0, bridgeBase.length - 1) : bridgeBase;
     const wsUrl: string = `${cleanBase}/ws/ssh?token=${encodeURIComponent(token)}`;
 
-    this.ws = webSocket.createWebSocket();
-    this.ws.on('open', (_err: BusinessError, _val: Object) => {
+    const socketInst: webSocket.WebSocket = webSocket.createWebSocket();
+    this.ws = socketInst;
+    socketInst.on('open', (_err: BusinessError, _val: Object) => {
+      if (this.ws !== socketInst) {
+        return;
+      }
       const payload: WsConnectPayload = {
         type: 'connect',
         host: host.host,
@@ -97,11 +104,11 @@ export class WsSshTransport implements ITerminalTransport {
         password: host.password,
         privateKey: host.privateKey
       };
-      this.ws?.send(JSON.stringify(payload));
+      socketInst.send(JSON.stringify(payload));
     });
 
-    this.ws.on('message', (_err: BusinessError, value: string | ArrayBuffer) => {
-      if (typeof value !== 'string') {
+    socketInst.on('message', (_err: BusinessError, value: string | ArrayBuffer) => {
+      if (this.ws !== socketInst || typeof value !== 'string') {
         return;
       }
       try {
@@ -121,13 +128,21 @@ export class WsSshTransport implements ITerminalTransport {
       }
     });
 
-    this.ws.on('close', (_err: BusinessError, _closeResult: webSocket.CloseResult) => {
+    socketInst.on('close', (_err: BusinessError, _closeResult: webSocket.CloseResult) => {
+      if (this.ws !== socketInst) {
+        return;
+      }
       this.connected = false;
+      this.hasPendingPtyLine = false;
       this.callbacks?.onStatusChange(false, 'SSH 连接已关闭');
     });
 
-    this.ws.on('error', (err: BusinessError) => {
+    socketInst.on('error', (err: BusinessError) => {
+      if (this.ws !== socketInst) {
+        return;
+      }
       this.connected = false;
+      this.hasPendingPtyLine = false;
       const errMsg: string = err.message !== undefined && err.message !== ''
         ? err.message
         : `无法连接 ssh-bridge (${cleanBase})，请确认网关已启动或切换为沙箱模式`;
@@ -136,26 +151,36 @@ export class WsSshTransport implements ITerminalTransport {
     });
 
     try {
-      await this.ws.connect(wsUrl);
+      await socketInst.connect(wsUrl);
     } catch (err) {
-      const e: BusinessError = err as BusinessError;
-      this.connected = false;
-      callbacks.onStatusChange(false, '连接失败');
-      callbacks.onError(`WebSocket 连接异常: ${e.message}`);
+      if (this.ws === socketInst) {
+        this.connected = false;
+        callbacks.onStatusChange(false, '连接失败');
+        callbacks.onError(`WebSocket 连接异常: ${formatErrorMessage(err, '连接失败')}`);
+      }
     }
   }
 
   async disconnect(): Promise<void> {
+    const activeWs: webSocket.WebSocket | null = this.ws;
+    const wasConnected: boolean = this.connected;
+    this.ws = null;
     this.connected = false;
-    if (this.ws !== null) {
+    this.hasPendingPtyLine = false;
+    if (activeWs !== null) {
       try {
-        await this.ws.close();
+        activeWs.off('open');
+        activeWs.off('message');
+        activeWs.off('close');
+        activeWs.off('error');
+        await activeWs.close();
       } catch (_err) {
         // Ignore close error
       }
-      this.ws = null;
     }
-    this.callbacks?.onStatusChange(false, '已断开');
+    if (wasConnected) {
+      this.callbacks?.onStatusChange(false, '已断开');
+    }
   }
 
   async sendCommand(cmd: string): Promise<void> {
@@ -163,9 +188,13 @@ export class WsSshTransport implements ITerminalTransport {
       this.callbacks?.onError('SSH 未连接，请重试连接或检查 ssh-bridge 服务');
       return;
     }
+    // If Tab autocomplete pushed a partial prefix into the remote PTY line, clear it with Ctrl+U (\x15) first
+    const prefixClear: string = this.hasPendingPtyLine ? '\x15' : '';
+    this.hasPendingPtyLine = false;
+    const line: string = cmd.endsWith('\n') ? cmd : `${cmd}\n`;
     const payload: WsInputPayload = {
       type: 'input',
-      data: cmd.endsWith('\n') ? cmd : `${cmd}\n`
+      data: `${prefixClear}${line}`
     };
     await this.ws.send(JSON.stringify(payload));
   }
@@ -173,6 +202,9 @@ export class WsSshTransport implements ITerminalTransport {
   async sendRaw(data: string): Promise<void> {
     if (this.ws === null || !this.connected) {
       return;
+    }
+    if (data === '\x03' || data === '\n' || data === '\r') {
+      this.hasPendingPtyLine = false;
     }
     const payload: WsInputPayload = {
       type: 'input',
@@ -198,8 +230,20 @@ export class WsSshTransport implements ITerminalTransport {
   }
 
   async autocomplete(prefix: string): Promise<string> {
-    await this.sendRaw(`${prefix}\t`);
+    if (!this.connected) {
+      return '';
+    }
+    if (!this.hasPendingPtyLine) {
+      await this.sendRaw(`${prefix}\t`);
+      this.hasPendingPtyLine = true;
+    } else {
+      await this.sendRaw('\t');
+    }
     return '';
+  }
+
+  shouldEchoCommand(): boolean {
+    return false;
   }
 
   isConnected(): boolean {
@@ -309,7 +353,24 @@ export class WsSshTransport implements ITerminalTransport {
         connectTimeout: 8000,
         readTimeout: 15000
       });
-      return typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+      const raw: string = typeof resp.result === 'string' ? resp.result : JSON.stringify(resp.result);
+      if (resp.responseCode === 401) {
+        throw new Error('网关鉴权失败 (401)：请核对 X-Bridge-Token');
+      }
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        try {
+          const parsedErr: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
+          if (parsedErr.error !== undefined && parsedErr.error !== '') {
+            throw new Error(parsedErr.error);
+          }
+        } catch (innerErr) {
+          if (innerErr instanceof Error && innerErr.message !== '' && !(innerErr instanceof SyntaxError)) {
+            throw innerErr;
+          }
+        }
+        throw new Error(`网关 HTTP ${resp.responseCode}`);
+      }
+      return raw;
     } finally {
       req.destroy();
     }
@@ -317,7 +378,12 @@ export class WsSshTransport implements ITerminalTransport {
 
   async listDir(host: HostItem, path: string): Promise<RemoteFileItem[]> {
     const raw: string = await this.postSftp('list', this.buildSftpPayload(host, path));
-    const parsed: SftpListResponse = JSON.parse(raw) as SftpListResponse;
+    let parsed: SftpListResponse;
+    try {
+      parsed = JSON.parse(raw) as SftpListResponse;
+    } catch (_err) {
+      throw new Error('SFTP 接口返回了无效响应格式');
+    }
     if (!parsed.ok || parsed.data === undefined) {
       throw new Error(parsed.error !== undefined ? parsed.error : 'SFTP 列目录失败');
     }
@@ -333,8 +399,7 @@ export class WsSshTransport implements ITerminalTransport {
       }
       return { ok: true, content: parsed.data.content, error: '' };
     } catch (err) {
-      const e: BusinessError = err as BusinessError;
-      return { ok: false, content: '', error: e.message };
+      return { ok: false, content: '', error: formatErrorMessage(err, 'SFTP 读取失败') };
     }
   }
 
@@ -364,8 +429,7 @@ export class WsSshTransport implements ITerminalTransport {
       const parsed: SftpSimpleResponse = JSON.parse(raw) as SftpSimpleResponse;
       return { ok: parsed.ok, error: parsed.error !== undefined ? parsed.error : '' };
     } catch (err) {
-      const e: BusinessError = err as BusinessError;
-      return { ok: false, error: e.message };
+      return { ok: false, error: formatErrorMessage(err, 'SFTP 操作失败') };
     }
   }
 }

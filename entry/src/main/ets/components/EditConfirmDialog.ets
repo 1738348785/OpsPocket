@@ -222,13 +222,22 @@ export struct HostEditDialog {
                 (this.draftMode === 'sandbox' || this.draftAuthType === 'password' || this.draftPrivateKey.trim() !== '')
             )
             .onClick(() => {
-              const portNum: number = parseInt(this.draftPort, 10);
+              const rawPort: string = this.draftPort.trim();
+              let finalPort: number = 22;
+              if (rawPort !== '') {
+                const portNum: number = parseInt(rawPort, 10);
+                if (isNaN(portNum) || portNum < 1 || portNum > 65535 || !/^\d+$/.test(rawPort)) {
+                  showToast('端口号必须在 1 ~ 65535 之间');
+                  return;
+                }
+                finalPort = portNum;
+              }
               const result: HostItem = {
                 id: this.initialHost.id,
                 name: this.draftName.trim(),
                 mode: this.draftMode,
                 host: this.draftHost.trim(),
-                port: isNaN(portNum) || portNum <= 0 ? 22 : portNum,
+                port: finalPort,
                 username: this.draftUser.trim() === '' ? 'root' : this.draftUser.trim(),
                 authType: this.draftAuthType,
                 password: this.draftPass,
@@ -980,7 +989,12 @@ export struct MkdirDialog {
           .height(40)
           .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
-          .enabled(this.draftDir.trim() !== '')
+          .enabled(
+            this.draftDir.trim() !== '' &&
+              this.draftDir.trim() !== '.' &&
+              this.draftDir.trim() !== '..' &&
+              !this.draftDir.includes('/')
+          )
           .onClick(() => {
             this.onConfirm(this.draftDir.trim());
             this.controller?.close();
@@ -1034,7 +1048,12 @@ export struct NewFileDialog {
           .height(40)
           .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
-          .enabled(this.draftName.trim() !== '' && !this.draftName.includes('/'))
+          .enabled(
+            this.draftName.trim() !== '' &&
+              this.draftName.trim() !== '.' &&
+              this.draftName.trim() !== '..' &&
+              !this.draftName.includes('/')
+          )
           .onClick(() => {
             this.onConfirm(this.draftName.trim());
             this.controller?.close();
@@ -1094,7 +1113,13 @@ export struct RenamePathDialog {
           .height(40)
           .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
-          .enabled(this.draftName.trim() !== '' && this.draftName.trim() !== this.initialName && !this.draftName.includes('/'))
+          .enabled(
+            this.draftName.trim() !== '' &&
+              this.draftName.trim() !== '.' &&
+              this.draftName.trim() !== '..' &&
+              this.draftName.trim() !== this.initialName &&
+              !this.draftName.includes('/')
+          )
           .onClick(() => {
             this.onConfirm(this.draftName.trim());
             this.controller?.close();
@@ -1292,6 +1317,60 @@ export struct SessionRenameDialog {
     }
     .width('100%')
     .constraintSize({ maxWidth: 480 })
+    .padding(18)
+    .backgroundColor(this.palette().bgCard)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct ConfirmActionDialog {
+  @StorageProp('darkMode') isDark: boolean = false;
+  controller?: CustomDialogController;
+  title: string = '确认操作';
+  message: string = '';
+  confirmLabel: string = '确认';
+  isDanger: boolean = true;
+  onConfirm: () => void = () => {};
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
+
+  build() {
+    Column({ space: 12 }) {
+      Text(this.title)
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.isDanger ? AppColors.DANGER : this.palette().textPrimary)
+      Text(this.message)
+        .fontSize(13)
+        .lineHeight(19)
+        .fontColor(this.palette().textSecondary)
+
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textSecondary)
+          .onClick(() => {
+            this.controller?.close();
+          })
+        Button(this.confirmLabel)
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(this.isDanger ? AppColors.DANGER : this.palette().primary)
+          .fontColor(Color.White)
+          .onClick(() => {
+            this.controller?.close();
+            this.onConfirm();
+          })
+      }
+      .margin({ top: 4 })
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 460 })
     .padding(18)
     .backgroundColor(this.palette().bgCard)
     .borderRadius(16)

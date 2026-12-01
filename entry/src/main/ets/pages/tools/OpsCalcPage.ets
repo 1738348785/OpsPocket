@@ -1,8 +1,18 @@
 import { router } from '@kit.ArkUI';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { AppColors } from '../../common/Constants';
+import {
+  computeBaseSummaryText,
+  computeCidrSummaryText,
+  formatBaseValue,
+  fromBase64,
+  parseBaseInput,
+  parseLocalDateTimeMs,
+  stringToUtf8Bytes,
+  toBase64
+} from '../../common/CalcUtils';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
-import { copyToClipboard, formatTimestamp, showToast } from '../../common/Utils';
+import { copyToClipboard, formatErrorMessage, formatTimestamp, showToast } from '../../common/Utils';
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
 import { ToolType } from '../../model/ToolHistoryModel';
 import { EmptyStateView } from '../../components/CommonStateViews';
@@ -16,6 +26,25 @@ interface DictEntry {
   kind: string;
   title: string;
   detail: string;
+}
+
+@Component
+struct PermCheckCell {
+  @Link checked: boolean;
+
+  build() {
+    Row() {
+      Checkbox()
+        .select(this.checked)
+        .width(22)
+        .height(22)
+        .onChange((v: boolean) => {
+          this.checked = v;
+        })
+    }
+    .width(60)
+    .justifyContent(FlexAlign.Center)
+  }
 }
 
 @Entry
@@ -149,128 +178,12 @@ struct OpsCalcPage {
     return `Cron 计划：分(${this.cronMin}) 时(${this.cronHour}) 日(${this.cronDom}) 月(${this.cronMon}) 周(${this.cronDow})`;
   }
 
-  private ipToInt(ip: string): number {
-    const parts: string[] = ip.trim().split('.');
-    if (parts.length !== 4) {
-      return -1;
-    }
-    let acc: number = 0;
-    for (let i = 0; i < 4; i++) {
-      const n: number = parseInt(parts[i], 10);
-      if (isNaN(n) || n < 0 || n > 255) {
-        return -1;
-      }
-      acc = ((acc << 8) | n) >>> 0;
-    }
-    return acc;
-  }
-
-  private intToIp(val: number): string {
-    const u: number = val >>> 0;
-    return `${(u >>> 24) & 255}.${(u >>> 16) & 255}.${(u >>> 8) & 255}.${u & 255}`;
-  }
-
-  private intToBinaryIp(val: number): string {
-    const u: number = val >>> 0;
-    const segs: string[] = [];
-    for (let shift = 24; shift >= 0; shift -= 8) {
-      const octet: number = (u >>> shift) & 255;
-      segs.push(octet.toString(2).padStart(8, '0'));
-    }
-    return segs.join('.');
-  }
-
-  private detectIpScope(ipInt: number): string {
-    const first: number = (ipInt >>> 24) & 255;
-    const second: number = (ipInt >>> 16) & 255;
-    if (first === 127) {
-      return '回环地址段 (Loopback)';
-    }
-    if (first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168)) {
-      return 'RFC1918 私有内网段';
-    }
-    return '公网 / 常规网段';
-  }
-
   private computeCidrSummary(): string {
-    const ipInt: number = this.ipToInt(this.cidrIp);
-    if (ipInt < 0) {
-      return '请输入合法 IPv4 地址（例如 192.168.1.100）';
-    }
-    const p: number = this.cidrPrefix;
-    const mask: number = p === 0 ? 0 : ((0xffffffff << (32 - p)) >>> 0);
-    const network: number = (ipInt & mask) >>> 0;
-    const broadcast: number = (network | (~mask >>> 0)) >>> 0;
-    const total: number = p >= 31 ? (p === 32 ? 1 : 2) : Math.pow(2, 32 - p) - 2;
-    const firstHost: string = p >= 31 ? this.intToIp(network) : this.intToIp((network + 1) >>> 0);
-    const lastHost: string = p >= 31 ? this.intToIp(broadcast) : this.intToIp((broadcast - 1) >>> 0);
-    return `地址性质：${this.detectIpScope(ipInt)}\n子网掩码：${this.intToIp(mask)}\n掩码二进制：${this.intToBinaryIp(mask)}\n网络地址：${this.intToIp(network)}\n广播地址：${this.intToIp(broadcast)}\n可用范围：${firstHost} ~ ${lastHost}\n可用主机数：${total}`;
-  }
-
-  private parseBaseInput(): number {
-    let raw: string = this.baseValueInput.trim().replace(/_/g, '');
-    if (raw === '' || raw === '-') {
-      return NaN;
-    }
-    let radix: number = 10;
-    if (this.inputBaseMode === 'HEX') {
-      radix = 16;
-      if (raw.toLowerCase().startsWith('0x')) {
-        raw = raw.substring(2);
-      }
-      if (!/^-?[0-9a-fA-F]+$/.test(raw)) {
-        return NaN;
-      }
-    } else if (this.inputBaseMode === 'BIN') {
-      radix = 2;
-      if (raw.toLowerCase().startsWith('0b')) {
-        raw = raw.substring(2);
-      }
-      if (!/^-?[01]+$/.test(raw)) {
-        return NaN;
-      }
-    } else if (this.inputBaseMode === 'OCT') {
-      radix = 8;
-      if (raw.toLowerCase().startsWith('0o')) {
-        raw = raw.substring(2);
-      }
-      if (!/^-?[0-7]+$/.test(raw)) {
-        return NaN;
-      }
-    } else {
-      if (!/^-?[0-9]+$/.test(raw)) {
-        return NaN;
-      }
-    }
-    return parseInt(raw, radix);
+    return computeCidrSummaryText(this.cidrIp, this.cidrPrefix);
   }
 
   private computeBaseSummary(): string {
-    const num: number = this.parseBaseInput();
-    if (isNaN(num)) {
-      return `请输入有效的 ${this.inputBaseMode} 整数（支持负数；HEX 支持 FF，BIN 支持 1101）`;
-    }
-    const u8: number = num & 0xff;
-    const u16: number = num & 0xffff;
-    const absVal: number = Math.abs(num);
-    const signBit: string = num < 0 ? '1' : '0';
-    let mag7: string = (absVal & 0x7f).toString(2).padStart(7, '0');
-    if (absVal > 127) {
-      mag7 = '溢出(超出8位范围)';
-    }
-    const orig8: string = absVal <= 127 ? `${signBit}${mag7}` : mag7;
-    let ones8: string = orig8;
-    if (num < 0 && absVal <= 127) {
-      let flipped: string = '1';
-      for (let i = 0; i < mag7.length; i++) {
-        flipped += mag7.charAt(i) === '0' ? '1' : '0';
-      }
-      ones8 = flipped;
-    }
-    const twos8: string = u8.toString(2).padStart(8, '0');
-    const twos16: string = u16.toString(2).padStart(16, '0');
-
-    return `十进制 (DEC)：${num}\n十六进制 (16位 HEX)：0x${u16.toString(16).toUpperCase().padStart(4, '0')}\n八进制 (16位 OCT)：0o${u16.toString(8)}\n二进制 (无符号)：0b${(num >>> 0).toString(2)}\n8位 原码：${orig8}\n8位 反码：${ones8}\n8位 补码：${twos8}\n16位 补码：${twos16}`;
+    return computeBaseSummaryText(this.baseValueInput, this.inputBaseMode);
   }
 
   private computeStorageSummary(): string {
@@ -284,104 +197,27 @@ struct OpsCalcPage {
     return `${val} MB (10^6 B) = ${mib.toFixed(2)} MiB = ${gib.toFixed(4)} GiB`;
   }
 
-  private stringToUtf8Bytes(str: string): Uint8Array {
-    const bytes: number[] = [];
-    for (let i = 0; i < str.length; i++) {
-      const code: number = str.charCodeAt(i);
-      if (code < 0x80) {
-        bytes.push(code);
-      } else if (code < 0x800) {
-        bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
-      } else {
-        bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
-      }
-    }
-    return new Uint8Array(bytes);
-  }
-
-  private utf8BytesToString(bytes: number[]): string {
-    let out: string = '';
-    let i: number = 0;
-    while (i < bytes.length) {
-      const b0: number = bytes[i];
-      if ((b0 & 0x80) === 0) {
-        out += String.fromCharCode(b0);
-        i += 1;
-      } else if ((b0 & 0xe0) === 0xc0 && i + 1 < bytes.length) {
-        const cp: number = ((b0 & 0x1f) << 6) | (bytes[i + 1] & 0x3f);
-        out += String.fromCharCode(cp);
-        i += 2;
-      } else if ((b0 & 0xf0) === 0xe0 && i + 2 < bytes.length) {
-        const cp: number = ((b0 & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) | (bytes[i + 2] & 0x3f);
-        out += String.fromCharCode(cp);
-        i += 3;
-      } else {
-        i += 1;
-      }
-    }
-    return out;
-  }
-
-  private toBase64(str: string): string {
-    const table: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-    const bytes: Uint8Array = this.stringToUtf8Bytes(str);
-    let out: string = '';
-    for (let i = 0; i < bytes.length; i += 3) {
-      const b0: number = bytes[i];
-      const b1: number = i + 1 < bytes.length ? bytes[i + 1] : 0;
-      const b2: number = i + 2 < bytes.length ? bytes[i + 2] : 0;
-      const triplet: number = (b0 << 16) | (b1 << 8) | b2;
-      out += table.charAt((triplet >> 18) & 63);
-      out += table.charAt((triplet >> 12) & 63);
-      out += i + 1 < bytes.length ? table.charAt((triplet >> 6) & 63) : '=';
-      out += i + 2 < bytes.length ? table.charAt(triplet & 63) : '=';
-    }
-    return out;
-  }
-
-  private fromBase64(b64: string): string {
-    const table: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-    const clean: string = b64.replace(/\s+/g, '');
-    if (clean.length === 0 || clean.length % 4 !== 0) {
-      return '[错误] 不是有效的 Base64 字符串';
-    }
-    const bytes: number[] = [];
-    for (let i = 0; i < clean.length; i += 4) {
-      const c0: number = table.indexOf(clean.charAt(i));
-      const c1: number = table.indexOf(clean.charAt(i + 1));
-      const ch2: string = clean.charAt(i + 2);
-      const ch3: string = clean.charAt(i + 3);
-      const c2: number = ch2 === '=' ? 0 : table.indexOf(ch2);
-      const c3: number = ch3 === '=' ? 0 : table.indexOf(ch3);
-      if (c0 < 0 || c1 < 0 || (ch2 !== '=' && c2 < 0) || (ch3 !== '=' && c3 < 0)) {
-        return '[错误] 包含非法 Base64 字符';
-      }
-      const triplet: number = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
-      bytes.push((triplet >> 16) & 0xff);
-      if (ch2 !== '=') {
-        bytes.push((triplet >> 8) & 0xff);
-      }
-      if (ch3 !== '=') {
-        bytes.push(triplet & 0xff);
-      }
-    }
-    return this.utf8BytesToString(bytes);
-  }
-
   private generateUuidV4(): string {
-    const hexChars: string = '0123456789abcdef';
-    let out: string = '';
-    for (let i = 0; i < 36; i++) {
-      if (i === 8 || i === 13 || i === 18 || i === 23) {
-        out += '-';
-      } else if (i === 14) {
-        out += '4';
-      } else if (i === 19) {
-        const r: number = (Math.floor(Math.random() * 16) & 0x3) | 0x8;
-        out += hexChars.charAt(r);
-      } else {
-        out += hexChars.charAt(Math.floor(Math.random() * 16));
+    const bytes: Uint8Array = new Uint8Array(16);
+    try {
+      const rand: cryptoFramework.Random = cryptoFramework.createRandom();
+      const blob: cryptoFramework.DataBlob = rand.generateRandomSync(16);
+      for (let i = 0; i < 16 && i < blob.data.length; i++) {
+        bytes[i] = blob.data[i];
       }
+    } catch (_err) {
+      for (let i = 0; i < 16; i++) {
+        bytes[i] = Math.floor(Math.random() * 256);
+      }
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let out: string = '';
+    for (let i = 0; i < 16; i++) {
+      if (i === 4 || i === 6 || i === 8 || i === 10) {
+        out += '-';
+      }
+      out += bytes[i].toString(16).padStart(2, '0');
     }
     return out;
   }
@@ -389,7 +225,7 @@ struct OpsCalcPage {
   private async computeDigest(algName: string, text: string): Promise<void> {
     try {
       const md: cryptoFramework.Md = cryptoFramework.createMd(algName);
-      const dataBlob: cryptoFramework.DataBlob = { data: this.stringToUtf8Bytes(text) };
+      const dataBlob: cryptoFramework.DataBlob = { data: stringToUtf8Bytes(text) };
       await md.update(dataBlob);
       const digest: cryptoFramework.DataBlob = await md.digest();
       let hex: string = '';
@@ -407,7 +243,7 @@ struct OpsCalcPage {
       });
       showToast(`已计算 ${algName} 并记录历史`);
     } catch (err) {
-      showToast(`哈希计算异常: ${JSON.stringify(err)}`);
+      showToast(`哈希计算异常: ${formatErrorMessage(err, '摘要计算失败')}`);
     }
   }
 
@@ -515,21 +351,6 @@ struct OpsCalcPage {
   }
 
   @Builder
-  PermBox(checked: boolean, onToggle: (v: boolean) => void) {
-    Row() {
-      Checkbox()
-        .select(checked)
-        .width(22)
-        .height(22)
-        .onChange((v: boolean) => {
-          onToggle(v);
-        })
-    }
-    .width(60)
-    .justifyContent(FlexAlign.Center)
-  }
-
-  @Builder
   ChmodPanel() {
     Column({ space: 12 }) {
       Text(`chmod ${this.getChmodOctal()}   (${this.getChmodSymbolic()})`)
@@ -588,21 +409,21 @@ struct OpsCalcPage {
         }
         Row() {
           Text('Owner 拥有者').layoutWeight(1).fontSize(13).fontColor(this.palette().textPrimary)
-          this.PermBox(this.ownerR, (v: boolean) => { this.ownerR = v; })
-          this.PermBox(this.ownerW, (v: boolean) => { this.ownerW = v; })
-          this.PermBox(this.ownerX, (v: boolean) => { this.ownerX = v; })
+          PermCheckCell({ checked: this.ownerR })
+          PermCheckCell({ checked: this.ownerW })
+          PermCheckCell({ checked: this.ownerX })
         }
         Row() {
           Text('Group 同组').layoutWeight(1).fontSize(13).fontColor(this.palette().textPrimary)
-          this.PermBox(this.groupR, (v: boolean) => { this.groupR = v; })
-          this.PermBox(this.groupW, (v: boolean) => { this.groupW = v; })
-          this.PermBox(this.groupX, (v: boolean) => { this.groupX = v; })
+          PermCheckCell({ checked: this.groupR })
+          PermCheckCell({ checked: this.groupW })
+          PermCheckCell({ checked: this.groupX })
         }
         Row() {
           Text('Other 其他').layoutWeight(1).fontSize(13).fontColor(this.palette().textPrimary)
-          this.PermBox(this.otherR, (v: boolean) => { this.otherR = v; })
-          this.PermBox(this.otherW, (v: boolean) => { this.otherW = v; })
-          this.PermBox(this.otherX, (v: boolean) => { this.otherX = v; })
+          PermCheckCell({ checked: this.otherR })
+          PermCheckCell({ checked: this.otherW })
+          PermCheckCell({ checked: this.otherX })
         }
       }
       .width('100%')
@@ -839,13 +660,22 @@ struct OpsCalcPage {
               .backgroundColor(this.inputBaseMode === bm ? this.palette().primary : this.palette().bgInput)
               .fontColor(this.inputBaseMode === bm ? Color.White : this.palette().textSecondary)
               .onClick(() => {
+                const prevMode: string = this.inputBaseMode;
+                if (prevMode === bm) {
+                  return;
+                }
+                const currentNum: number = parseBaseInput(this.baseValueInput, prevMode);
                 this.inputBaseMode = bm;
-                if (bm === 'HEX' && this.baseValueInput === '-13') {
+                if (!isNaN(currentNum)) {
+                  this.baseValueInput = formatBaseValue(currentNum, bm);
+                } else if (bm === 'HEX') {
                   this.baseValueInput = 'FF';
-                } else if (bm === 'BIN' && (this.baseValueInput === '-13' || this.baseValueInput === 'FF')) {
+                } else if (bm === 'BIN') {
                   this.baseValueInput = '1101';
-                } else if (bm === 'OCT' && (this.baseValueInput === '-13' || this.baseValueInput === '1101')) {
+                } else if (bm === 'OCT') {
                   this.baseValueInput = '755';
+                } else {
+                  this.baseValueInput = '-13';
                 }
               })
           }, (bm: string) => bm)
@@ -950,7 +780,7 @@ struct OpsCalcPage {
             .backgroundColor(this.palette().primaryLight)
             .fontColor(this.palette().primary)
             .onClick(() => {
-              this.encodedOutput = this.toBase64(this.rawText);
+              this.encodedOutput = toBase64(this.rawText);
             })
           Button('B64解码')
             .layoutWeight(1)
@@ -959,7 +789,7 @@ struct OpsCalcPage {
             .backgroundColor(this.palette().primaryLight)
             .fontColor(this.palette().primary)
             .onClick(() => {
-              this.encodedOutput = this.fromBase64(this.rawText);
+              this.encodedOutput = fromBase64(this.rawText);
             })
           Button('URL编码')
             .layoutWeight(1)
@@ -1090,7 +920,7 @@ struct OpsCalcPage {
             .backgroundColor(this.palette().primaryLight)
             .fontColor(this.palette().primary)
             .onClick(() => {
-              const parsed: number = Date.parse(this.dateInput.trim().replace(' ', 'T'));
+              const parsed: number = parseLocalDateTimeMs(this.dateInput);
               if (isNaN(parsed)) {
                 showToast('日期格式示例：2026-11-30 14:30:00');
                 return;
