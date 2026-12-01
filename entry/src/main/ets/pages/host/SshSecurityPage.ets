@@ -72,11 +72,11 @@ struct SshSecurityPage {
             .width('100%')
 
             Column({ space: 8 }) {
-              Text('Native SSH2 / SFTP 直连引擎 (libssh2 + MbedTLS)')
+              Text('Native SSH2 / SFTP 直连引擎 (libssh2 + OpenSSL 3.5)')
                 .fontSize(13)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(AppColors.SUCCESS)
-              Text('端侧直接建立 SSH2 会话，无需任何外部网关或宿主机代理。支持交互式 PTY 终端（xterm-256color）、密码与 keyboard-interactive 认证、RSA / ECDSA 私钥认证以及 SFTP 文件管理与二进制流式上传/下载。')
+              Text('端侧直接建立 SSH2 会话，无需任何外部网关或宿主机代理。支持 Ed25519 / Curve25519、AES-GCM / ChaCha20-Poly1305、交互式 PTY 终端（xterm-256color）、密码与 keyboard-interactive 认证、Ed25519 / RSA / ECDSA 私钥认证以及 SFTP 文件管理与二进制流式上传/下载。')
                 .fontSize(12)
                 .lineHeight(18)
                 .fontColor(this.palette().textSecondary)

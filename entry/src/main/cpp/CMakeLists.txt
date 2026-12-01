@@ -5,20 +5,21 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# MbedTLS 3.6 static build options
-set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
-set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
-set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
-set(DISABLE_PACKAGE_CONFIG_AND_INSTALL ON CACHE BOOL "" FORCE)
-set(USE_STATIC_MBEDTLS_LIBRARY ON CACHE BOOL "" FORCE)
-set(USE_SHARED_MBEDTLS_LIBRARY OFF CACHE BOOL "" FORCE)
-set(MBEDTLS_USER_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/mbedtls_user_config.h" CACHE FILEPATH "" FORCE)
-add_subdirectory(third_party/mbedtls)
+# Prebuilt OpenSSL 3.5 LTS static crypto library per HarmonyOS ABI
+set(OPENSSL_PREBUILT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/openssl/${OHOS_ARCH}")
+if(NOT EXISTS "${OPENSSL_PREBUILT_ROOT}/lib/libcrypto.a")
+    message(FATAL_ERROR "Missing prebuilt OpenSSL static library for OHOS_ARCH=${OHOS_ARCH}: ${OPENSSL_PREBUILT_ROOT}")
+endif()
 
-# libssh2 1.11.1 static build backed by MbedTLS
-set(CRYPTO_BACKEND "mbedTLS" CACHE STRING "" FORCE)
-set(MBEDTLS_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/include" CACHE PATH "" FORCE)
-set(MBEDCRYPTO_LIBRARY "mbedcrypto" CACHE STRING "" FORCE)
+set(OPENSSL_ROOT_DIR "${OPENSSL_PREBUILT_ROOT}" CACHE PATH "" FORCE)
+set(OPENSSL_USE_STATIC_LIBS TRUE CACHE BOOL "" FORCE)
+set(OPENSSL_INCLUDE_DIR "${OPENSSL_PREBUILT_ROOT}/include" CACHE PATH "" FORCE)
+set(OPENSSL_CRYPTO_LIBRARY "${OPENSSL_PREBUILT_ROOT}/lib/libcrypto.a" CACHE FILEPATH "" FORCE)
+list(APPEND CMAKE_FIND_ROOT_PATH "${OPENSSL_PREBUILT_ROOT}")
+find_package(OpenSSL REQUIRED)
+
+# libssh2 1.11.1 static build backed by OpenSSL 3.5 (enables Ed25519 / Curve25519 / AES-GCM / ChaCha20)
+set(CRYPTO_BACKEND "OpenSSL" CACHE STRING "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -34,16 +35,16 @@ add_library(opspocket_ssh SHARED
 target_include_directories(opspocket_ssh PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libssh2/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mbedtls/include"
+    "${OPENSSL_INCLUDE_DIR}"
 )
 
-target_compile_definitions(opspocket_ssh PRIVATE
-    MBEDTLS_USER_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/mbedtls_user_config.h"
+target_link_options(opspocket_ssh PRIVATE
+    -Wl,--gc-sections
 )
 
 target_link_libraries(opspocket_ssh PUBLIC
     libssh2_static
-    mbedcrypto
+    OpenSSL::Crypto
     libace_napi.z.so
     libhilog_ndk.z.so
     z

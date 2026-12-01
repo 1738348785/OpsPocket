@@ -143,7 +143,7 @@ export struct HostEditDialog {
           }
 
           if (this.draftAuthType === 'key') {
-            TextArea({ placeholder: '粘贴 RSA / ECDSA 私钥（PEM 或 OPENSSH 格式；密码认证支持全部 OpenSSH 服务）', text: this.draftPrivateKey })
+            TextArea({ placeholder: '粘贴 Ed25519 / RSA / ECDSA 私钥（OPENSSH 或 PEM 格式，支持加密私钥短语）', text: this.draftPrivateKey })
               .height(92)
               .fontSize(11)
               .fontFamily('monospace')

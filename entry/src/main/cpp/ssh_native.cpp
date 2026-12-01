@@ -3,8 +3,7 @@
 
 #include <libssh2.h>
 #include <libssh2_sftp.h>
-#include <mbedtls/base64.h>
-#include <mbedtls/sha256.h>
+#include <openssl/evp.h>
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -247,16 +246,17 @@ static std::string hostKeyTypeName(int keyType) {
 }
 
 static std::string computeSha256Fingerprint(const char* keyBytes, size_t keyLen) {
-    unsigned char digest[32] = {0};
-    if (mbedtls_sha256(reinterpret_cast<const unsigned char*>(keyBytes), keyLen, digest, 0) != 0) {
+    unsigned char digest[EVP_MAX_MD_SIZE] = {0};
+    unsigned int digestLen = 0;
+    if (EVP_Digest(keyBytes, keyLen, digest, &digestLen, EVP_sha256(), nullptr) != 1 || digestLen == 0) {
         return "";
     }
-    unsigned char b64[64] = {0};
-    size_t olen = 0;
-    if (mbedtls_base64_encode(b64, sizeof(b64), &olen, digest, sizeof(digest)) != 0) {
+    unsigned char b64[128] = {0};
+    int olen = EVP_EncodeBlock(b64, digest, static_cast<int>(digestLen));
+    if (olen <= 0) {
         return "";
     }
-    std::string fp(reinterpret_cast<const char*>(b64), olen);
+    std::string fp(reinterpret_cast<const char*>(b64), static_cast<size_t>(olen));
     while (!fp.empty() && fp.back() == '=') {
         fp.pop_back();
     }
@@ -653,7 +653,7 @@ static bool openAndAuthenticateSsh(
         );
         if (authRc != 0) {
             std::string hint = cfg.privateKey.find("OPENSSH PRIVATE KEY") != std::string::npos
-                ? "（提示：当前 Native mbedTLS 引擎支持 RSA / ECDSA 密钥；若为 Ed25519 私钥，请改用 RSA/ECDSA 密钥或密码登录）"
+                ? "（提示：已支持 Ed25519 / RSA / ECDSA 私钥；请核对公钥已写入服务器 authorized_keys 且加密私钥的 Passphrase 正确）"
                 : "";
             outError = describeSshSessionError(conn.session, "SSH 私钥认证失败") + hint;
             conn.closeAll();

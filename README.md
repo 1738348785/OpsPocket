@@ -1,11 +1,11 @@
 # OpsPocket — 鸿蒙原生 AI 运维终端与开发者工具箱
 
-> 一款基于 HarmonyOS Stage 模型（ArkTS / ArkUI + Native C++ NAPI）构建的移动运维与开发效率应用：集 **端侧直连 SSH2/SFTP（`libssh2` + `MbedTLS`）、离线 `xterm.js` 真实交互终端、仿真故障演练沙箱、AI Ops Agent（Function Calling + 高危命令拦截）、原生 TCP/HTTP 探针与触控运维计算器** 于一体，无需任何外部网关或宿主机代理。
+> 一款基于 HarmonyOS Stage 模型（ArkTS / ArkUI + Native C++ NAPI）构建的移动运维与开发效率应用：集 **端侧直连 SSH2/SFTP（`libssh2` + `OpenSSL 3.5`）、离线 `xterm.js` 真实交互终端、仿真故障演练沙箱、AI Ops Agent（Function Calling + 高危命令拦截）、原生 TCP/HTTP 探针与触控运维计算器** 于一体，无需任何外部网关或宿主机代理。
 
 ## 核心亮点
 
 1. **端侧直连 SSH2 引擎（`NativeSshTransport`）与离线 `xterm.js` 终端**
-   - **纯端侧直连，零外部依赖**：通过 HarmonyOS NDK 编译集成 `libssh2` + `MbedTLS` + `zlib`（同时支持真机 `arm64-v8a` 与模拟器 `x86_64`），直接连接目标 Linux 服务器 `22` 端口；支持密码、`keyboard-interactive` 与 **RSA / ECDSA** 私钥（含 Passphrase）认证。
+   - **纯端侧直连，零外部依赖**：通过 HarmonyOS NDK 编译集成 `libssh2` + `OpenSSL 3.5` + `zlib`（同时支持真机 `arm64-v8a` 与模拟器 `x86_64`），直接连接目标 Linux 服务器 `22` 端口；支持密码、`keyboard-interactive` 与 **Ed25519 / RSA / ECDSA** 私钥（含 Passphrase）认证，原生支持 `Curve25519`、`AES-GCM` 与 `ChaCha20-Poly1305`。
    - **离线 `xterm.js` 终端渲染**：内置离线 `xterm.js`（v5.5.0）与 `addon-fit`，支持完整 ANSI 色彩、`vim` / `htop` / `top` 全屏交互、`ResizeObserver` 动态同步 PTY 窗口尺寸、快捷控制键透传（`Esc`、`Tab`、`^C`、`^D`、`^L`、四向键）及 `KeyboardAvoidMode.RESIZE` 软键盘避让。
    - **TOFU 主机指纹安全校验**：首次连接记录服务器公钥 SHA-256 指纹至应用私有沙箱 `opspocket_known_hosts`，指纹变更时自动阻断连接，并支持在「SSH 安全与连接设置」或主机弹窗内清理指纹。
    - **本地仿真沙箱（双故障演练场景）**：`sandbox-web-01` 预置 Nginx 502 与根分区占用 98%（`/var/log/huge-access.log`）场景；`sandbox-gpu-02` 预置 CUDA 显存满载（`nvidia-smi` PID `4096`）与容器 `ops-trainer` `OOMKilled` 场景。
@@ -44,7 +44,7 @@ OpsPocket/                  # HarmonyOS Stage 模型工程根目录（DevEco Stu
 ├── AppScope/               # 应用全局配置与图标资源
 ├── entry/                  # 主模块
 │   └── src/main/
-│       ├── cpp/            # Native C++ NAPI 层（ssh_native.cpp + vendored mbedtls & libssh2）
+│       ├── cpp/            # Native C++ NAPI 层（ssh_native.cpp + vendored OpenSSL 3.5 & libssh2）
 │       ├── ets/            # ArkTS / ArkUI 源码
 │       └── resources/      # 离线 xterm.js 等资源文件
 ├── hvigor/                 # Hvigor 构建配置（modelVersion: 26.0.0）
@@ -59,4 +59,4 @@ OpsPocket/                  # HarmonyOS Stage 模型工程根目录（DevEco Stu
 
 1. 使用 **DevEco Studio 26.0+（SDK 26.0.0 / HarmonyOS 5.0.0 API 12+）** 打开 `OpsPocket/` 目录，同步后即可编译运行（Native 模块同时编译 `arm64-v8a` 与 `x86_64`）。
 2. **体验离线演练**：首次启动预置了两台离线沙箱节点，点击「终端」或「SFTP」即可直接体验排查流程。
-3. **直连真实服务器**：点击「+ 新增 -> SSH 远程」填写主机 IP、端口、用户名与密码或 RSA/ECDSA 私钥，点击「测试直连 (SSH2)」确认连通后即可直接管理服务器与 SFTP 文件。
+3. **直连真实服务器**：点击「+ 新增 -> SSH 远程」填写主机 IP、端口、用户名与密码或 Ed25519/RSA/ECDSA 私钥，点击「测试直连 (SSH2)」确认连通后即可直接管理服务器与 SFTP 文件。

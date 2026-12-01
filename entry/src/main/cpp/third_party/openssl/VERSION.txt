@@ -1,0 +1,1 @@
+﻿OpenSSL 3.5.9 LTS (static libcrypto.a for HarmonyOS arm64-v8a & x86_64)
