@@ -1,14 +1,16 @@
 import { router } from '@kit.ArkUI';
+import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { formatBytes, formatErrorMessage, showToast } from '../../common/Utils';
 import { HostDao } from '../../database/HostDao';
-import { PrefsHelper } from '../../database/PrefsHelper';
+import { PrefsHelper, SSH_ENGINE_BRIDGE } from '../../database/PrefsHelper';
 import { HostItem, createDefaultHost } from '../../model/HostModel';
 import { RemoteFileItem, SftpActionResult, SftpReadResult } from '../../model/SftpModel';
 import { ITerminalTransport } from '../../services/ITerminalTransport';
 import { MockShellTransport } from '../../services/MockShellTransport';
+import { NativeSshTransport, SftpTransferResult } from '../../services/NativeSshTransport';
 import { SshTransportFactory } from '../../services/SshTransportFactory';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
 import { ConfirmActionDialog } from '../../components/dialogs/CommonDialogs';
@@ -45,6 +47,9 @@ struct SftpPage {
   @State isRefreshing: boolean = false;
   @State hasError: boolean = false;
   @State errorMsg: string = '';
+  @State isNativeMode: boolean = false;
+  @State transportDesc: string = '沙箱虚拟文件系统（与终端联动）';
+  @State transferStatus: string = '';
 
   private transport: ITerminalTransport = new MockShellTransport();
   private fileEditDialog: CustomDialogController | null = null;
@@ -77,13 +82,19 @@ struct SftpPage {
     if (found !== null) {
       this.host = found;
     }
-    const sshLive: boolean = await PrefsHelper.getInstance().getSshLiveMode();
+    const prefs: PrefsHelper = PrefsHelper.getInstance();
+    const sshLive: boolean = await prefs.getSshLiveMode();
     if (this.host.mode === 'ssh' && sshLive) {
+      const engine: string = await prefs.getSshEngine();
       this.transport = await SshTransportFactory.createLiveSshTransport();
       this.currentPath = '/';
+      this.isNativeMode = engine !== SSH_ENGINE_BRIDGE;
+      this.transportDesc = this.isNativeMode ? 'Native SSH2 直连目录' : 'WS-SSH 网关远程目录';
     } else {
       this.transport = new MockShellTransport();
       this.currentPath = '/var/log';
+      this.isNativeMode = false;
+      this.transportDesc = '沙箱虚拟文件系统（与终端联动）';
     }
     this.recomputeBreadcrumbs();
     await this.loadDirectory();
@@ -259,12 +270,121 @@ struct SftpPage {
     this.newFileDialog.open();
   }
 
+  private createDocPicker(): picker.DocumentViewPicker {
+    const hostCtx: Context | undefined = this.getUIContext().getHostContext();
+    if (hostCtx !== undefined) {
+      return new picker.DocumentViewPicker(hostCtx);
+    }
+    return new picker.DocumentViewPicker();
+  }
+
+  private extractFileName(uri: string): string {
+    try {
+      const parsed: fileUri.FileUri = new fileUri.FileUri(uri);
+      if (parsed.name !== '') {
+        return parsed.name.replace(/[/\\]/g, '_');
+      }
+    } catch (_err) {
+      // Ignore FileUri parse error and fall back to URL splitting
+    }
+    const clean: string = uri.split('?')[0];
+    const parts: string[] = clean.split('/');
+    const raw: string = parts.length > 0 ? parts[parts.length - 1] : '';
+    let decoded: string = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch (_decodeErr) {
+      // Keep raw segment if percent decoding fails
+    }
+    const safe: string = decoded.replace(/[/\\]/g, '_').trim();
+    return safe === '' || safe === '.' || safe === '..' ? 'uploaded_file' : safe;
+  }
+
+  private async uploadSelectedFile(): Promise<void> {
+    if (!this.isNativeMode) {
+      showToast('二进制上传目前支持「手机 Native 直连」SSH 主机');
+      return;
+    }
+    if (this.transferStatus !== '') {
+      return;
+    }
+    let opened: fileIo.File | null = null;
+    try {
+      const docPicker: picker.DocumentViewPicker = this.createDocPicker();
+      const uris: string[] = await docPicker.select({ maxSelectNumber: 1 });
+      if (uris.length === 0) {
+        return;
+      }
+      const uri: string = uris[0];
+      const fileName: string = this.extractFileName(uri);
+      const remoteTarget: string = this.currentPath === '/' ? `/${fileName}` : `${this.currentPath}/${fileName}`;
+      this.transferStatus = `正在上传 ${fileName} -> ${remoteTarget}...`;
+      opened = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      const res: SftpTransferResult = await NativeSshTransport.uploadFromFd(this.host, opened.fd, remoteTarget);
+      if (res.ok) {
+        showToast(`上传成功：${fileName} (${formatBytes(res.bytes)})`);
+        await this.loadDirectory();
+      } else {
+        showToast(res.error);
+      }
+    } catch (err) {
+      showToast(`上传失败：${formatErrorMessage(err, '无法打开所选文件')}`);
+    } finally {
+      if (opened !== null) {
+        try {
+          fileIo.closeSync(opened);
+        } catch (_closeErr) {
+          // Ignore close error
+        }
+      }
+      this.transferStatus = '';
+    }
+  }
+
+  private async downloadRemoteFile(item: RemoteFileItem): Promise<void> {
+    if (!this.isNativeMode) {
+      showToast('二进制下载目前支持「手机 Native 直连」SSH 主机');
+      return;
+    }
+    if (this.transferStatus !== '') {
+      return;
+    }
+    let opened: fileIo.File | null = null;
+    try {
+      const docPicker: picker.DocumentViewPicker = this.createDocPicker();
+      const uris: string[] = await docPicker.save({ newFileNames: [item.name] });
+      if (uris.length === 0) {
+        return;
+      }
+      const saveUri: string = uris[0];
+      this.transferStatus = `正在下载 ${item.name} (${formatBytes(item.size)})...`;
+      opened = fileIo.openSync(saveUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
+      const res: SftpTransferResult = await NativeSshTransport.downloadToFd(this.host, item.path, opened.fd);
+      if (res.ok) {
+        showToast(`下载完成：${item.name} (${formatBytes(res.bytes)})`);
+      } else {
+        showToast(res.error);
+      }
+    } catch (err) {
+      showToast(`下载失败：${formatErrorMessage(err, '无法保存文件')}`);
+    } finally {
+      if (opened !== null) {
+        try {
+          fileIo.closeSync(opened);
+        } catch (_closeErr) {
+          // Ignore close error
+        }
+      }
+      this.transferStatus = '';
+    }
+  }
+
   private openDeleteConfirmDialog(item: RemoteFileItem): void {
     const kindLabel: string = item.isDir ? '目录' : '文件';
     this.deleteDialog = new CustomDialogController({
       builder: ConfirmActionDialog({
         title: `确认删除${kindLabel}`,
-        message: `确定要删除「${item.path}」吗？${item.isDir ? '沙箱模式下将级联移除其下所有内容，' : ''}该操作不可撤销。`,
+        message: `确定要删除「${item.path}」吗？${item.isDir ? '将级联移除其下所有内容，' : ''}该操作不可撤销。`,
         confirmLabel: '确认删除',
         isDanger: true,
         onConfirm: async () => {
@@ -328,6 +448,7 @@ struct SftpPage {
         Button('返回')
           .height(34)
           .fontSize(12)
+          .padding({ left: 10, right: 10 })
           .backgroundColor(this.palette().bgInput)
           .fontColor(this.palette().textPrimary)
           .onClick(() => {
@@ -341,9 +462,11 @@ struct SftpPage {
             .fontColor(this.palette().textPrimary)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.host.mode === 'sandbox' ? '沙箱虚拟文件系统（与终端联动）' : 'SSH 网关远程目录')
+          Text(this.transportDesc)
             .fontSize(11)
             .fontColor(this.palette().textSecondary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -351,6 +474,7 @@ struct SftpPage {
         Button('+ 文件')
           .height(32)
           .fontSize(11)
+          .padding({ left: 10, right: 10 })
           .backgroundColor(this.palette().primaryLight)
           .fontColor(this.palette().primary)
           .onClick(() => {
@@ -360,6 +484,7 @@ struct SftpPage {
         Button('+ 目录')
           .height(32)
           .fontSize(11)
+          .padding({ left: 10, right: 10 })
           .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {
@@ -370,12 +495,28 @@ struct SftpPage {
       .padding({ left: 12, right: 12, top: 12, bottom: 10 })
       .backgroundColor(this.palette().bgCard)
 
+      if (this.transferStatus !== '') {
+        Row({ space: 8 }) {
+          LoadingProgress().width(16).height(16).color(this.palette().primary)
+          Text(this.transferStatus)
+            .fontSize(12)
+            .fontColor(this.palette().primary)
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+        .backgroundColor(this.palette().primaryLight)
+      }
+
       // Clickable Breadcrumb & Filter
       Column({ space: 8 }) {
         Row({ space: 6 }) {
           Button('上级')
             .height(32)
             .fontSize(11)
+            .padding({ left: 10, right: 10 })
             .enabled(this.currentPath !== '/')
             .backgroundColor(this.palette().bgCard)
             .fontColor(this.palette().textPrimary)
@@ -409,6 +550,19 @@ struct SftpPage {
           .scrollBar(BarState.Off)
           .align(Alignment.Start)
           .layoutWeight(1)
+
+          if (this.isNativeMode) {
+            Button('上传')
+              .height(32)
+              .fontSize(11)
+              .padding({ left: 10, right: 10 })
+              .enabled(this.transferStatus === '')
+              .backgroundColor(this.palette().primaryLight)
+              .fontColor(this.palette().primary)
+              .onClick(() => {
+                this.uploadSelectedFile();
+              })
+          }
         }
 
         TextInput({ placeholder: '过滤当前目录文件名...', text: this.filterText })
@@ -507,20 +661,35 @@ struct SftpPage {
                       this.openFile(item);
                     })
 
-                    Row({ space: 8 }) {
-                      Button(item.isDir ? '进入目录' : '查看/编辑')
+                    Row({ space: 6 }) {
+                      Button(item.isDir ? '打开' : '编辑')
                         .layoutWeight(1)
                         .height(30)
                         .fontSize(11)
+                        .padding({ left: 8, right: 8 })
                         .backgroundColor(this.palette().primaryLight)
                         .fontColor(this.palette().primary)
                         .onClick(() => {
                           this.openFile(item);
                         })
 
+                      if (!item.isDir && this.isNativeMode) {
+                        Button('下载')
+                          .height(30)
+                          .fontSize(11)
+                          .padding({ left: 9, right: 9 })
+                          .enabled(this.transferStatus === '')
+                          .backgroundColor(this.palette().bgInput)
+                          .fontColor(this.palette().textPrimary)
+                          .onClick(() => {
+                            this.downloadRemoteFile(item);
+                          })
+                      }
+
                       Button('改名')
                         .height(30)
                         .fontSize(11)
+                        .padding({ left: 9, right: 9 })
                         .backgroundColor(this.palette().bgInput)
                         .fontColor(this.palette().textPrimary)
                         .onClick(() => {
@@ -530,6 +699,7 @@ struct SftpPage {
                       Button('权限')
                         .height(30)
                         .fontSize(11)
+                        .padding({ left: 9, right: 9 })
                         .backgroundColor(this.palette().bgInput)
                         .fontColor(this.palette().textPrimary)
                         .onClick(() => {
@@ -539,6 +709,7 @@ struct SftpPage {
                       Button('删除')
                         .height(30)
                         .fontSize(11)
+                        .padding({ left: 9, right: 9 })
                         .backgroundColor(this.palette().dangerBg)
                         .fontColor(AppColors.DANGER)
                         .onClick(() => {

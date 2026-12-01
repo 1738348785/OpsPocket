@@ -1,4 +1,4 @@
-import { router } from '@kit.ArkUI';
+import { KeyboardAvoidMode, router } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, QUICK_COMMANDS, Routes, SftpRouteParams, TerminalRouteParams } from '../../common/Constants';
@@ -63,6 +63,7 @@ struct TerminalPage {
   private webController: webview.WebviewController = new webview.WebviewController();
   private webReady: boolean = false;
   private pendingWebChunks: string[] = [];
+  private prevKeyboardMode: KeyboardAvoidMode = KeyboardAvoidMode.OFFSET;
   private jsBridge: TerminalJsBridge = new TerminalJsBridge(
     (data: string) => {
       this.handleTerminalInputFromWeb(data);
@@ -91,6 +92,12 @@ struct TerminalPage {
   }
 
   async aboutToAppear(): Promise<void> {
+    try {
+      this.prevKeyboardMode = this.getUIContext().getKeyboardAvoidMode();
+      this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    } catch (_err) {
+      // Ignore if UIContext is unavailable
+    }
     this.fontSize = await PrefsHelper.getInstance().getTerminalFontSize();
     const rawParams: Object | undefined = router.getParams();
     let hostId: number = 0;
@@ -152,6 +159,11 @@ struct TerminalPage {
   }
 
   aboutToDisappear(): void {
+    try {
+      this.getUIContext().setKeyboardAvoidMode(this.prevKeyboardMode);
+    } catch (_err) {
+      // Ignore if UIContext is unavailable
+    }
     this.webReady = false;
     this.pendingWebChunks = [];
     try {
@@ -403,6 +415,7 @@ struct TerminalPage {
         Button('返回')
           .height(32)
           .fontSize(12)
+          .padding({ left: 10, right: 10 })
           .backgroundColor(AppColors.BG_TERMINAL_BAR)
           .fontColor(AppColors.TEXT_TERMINAL)
           .onClick(() => {
@@ -429,6 +442,7 @@ struct TerminalPage {
           Button('重连')
             .height(32)
             .fontSize(12)
+            .padding({ left: 10, right: 10 })
             .backgroundColor(AppColors.WARNING)
             .fontColor(Color.White)
             .onClick(() => {
@@ -439,6 +453,7 @@ struct TerminalPage {
         Button('SFTP')
           .height(32)
           .fontSize(12)
+          .padding({ left: 10, right: 10 })
           .backgroundColor(AppColors.BG_TERMINAL_BAR)
           .fontColor(AppColors.TEXT_TERMINAL_CYAN)
           .onClick(() => {
@@ -452,6 +467,7 @@ struct TerminalPage {
         Button('AI诊断')
           .height(32)
           .fontSize(12)
+          .padding({ left: 10, right: 10 })
           .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {

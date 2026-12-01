@@ -1327,7 +1327,9 @@ enum class SftpOpKind {
     MKDIR,
     RENAME,
     CHMOD,
-    DELETE_PATH
+    DELETE_PATH,
+    DOWNLOAD_TO_FD,
+    UPLOAD_FROM_FD
 };
 
 struct AsyncOpWork {
@@ -1335,6 +1337,8 @@ struct AsyncOpWork {
     SshConfig config;
     std::string path;
     std::string arg2;
+    int localFd = -1;
+    int64_t bytesTransferred = 0;
     bool ok = false;
     std::string error;
     std::string textResult;
@@ -1525,6 +1529,102 @@ static void executeAsyncSshWork(napi_env env, void* data) {
         }
     } else if (job->op == SftpOpKind::DELETE_PATH) {
         job->ok = deleteSftpRecursive(sftp, job->path, 0, job->error);
+    } else if (job->op == SftpOpKind::DOWNLOAD_TO_FD) {
+        if (job->localFd < 0) {
+            job->ok = false;
+            job->error = "本地目标文件描述符无效";
+        } else {
+            LIBSSH2_SFTP_HANDLE* fh = libssh2_sftp_open(sftp, job->path.c_str(), LIBSSH2_FXF_READ, 0);
+            if (fh == nullptr) {
+                job->ok = false;
+                job->error = describeSshSessionError(conn.session, "打开远程文件失败: " + job->path);
+            } else {
+                char buf[32768];
+                bool transferOk = true;
+                int64_t total = 0;
+                while (true) {
+                    ssize_t n = libssh2_sftp_read(fh, buf, sizeof(buf));
+                    if (n > 0) {
+                        ssize_t off = 0;
+                        while (off < n) {
+                            ssize_t w = write(job->localFd, buf + off, static_cast<size_t>(n - off));
+                            if (w > 0) {
+                                off += w;
+                            } else if (w < 0 && errno == EINTR) {
+                                continue;
+                            } else {
+                                transferOk = false;
+                                job->error = std::string("写入本地文件失败: ") + strerror(errno);
+                                break;
+                            }
+                        }
+                        if (!transferOk) {
+                            break;
+                        }
+                        total += n;
+                    } else if (n == 0) {
+                        break;
+                    } else {
+                        transferOk = false;
+                        job->error = describeSshSessionError(conn.session, "读取远程文件失败");
+                        break;
+                    }
+                }
+                libssh2_sftp_close(fh);
+                job->ok = transferOk;
+                job->bytesTransferred = total;
+            }
+        }
+    } else if (job->op == SftpOpKind::UPLOAD_FROM_FD) {
+        if (job->localFd < 0) {
+            job->ok = false;
+            job->error = "本地源文件描述符无效";
+        } else {
+            LIBSSH2_SFTP_HANDLE* fh = libssh2_sftp_open(
+                sftp,
+                job->path.c_str(),
+                LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT | LIBSSH2_FXF_TRUNC,
+                LIBSSH2_SFTP_S_IRUSR | LIBSSH2_SFTP_S_IWUSR | LIBSSH2_SFTP_S_IRGRP | LIBSSH2_SFTP_S_IROTH
+            );
+            if (fh == nullptr) {
+                job->ok = false;
+                job->error = describeSshSessionError(conn.session, "创建远程文件失败: " + job->path);
+            } else {
+                char buf[32768];
+                bool transferOk = true;
+                int64_t total = 0;
+                while (true) {
+                    ssize_t n = read(job->localFd, buf, sizeof(buf));
+                    if (n > 0) {
+                        ssize_t off = 0;
+                        while (off < n) {
+                            ssize_t w = libssh2_sftp_write(fh, buf + off, static_cast<size_t>(n - off));
+                            if (w <= 0) {
+                                transferOk = false;
+                                job->error = describeSshSessionError(conn.session, "上传写入远程文件失败");
+                                break;
+                            }
+                            off += w;
+                        }
+                        if (!transferOk) {
+                            break;
+                        }
+                        total += n;
+                    } else if (n == 0) {
+                        break;
+                    } else if (errno == EINTR) {
+                        continue;
+                    } else {
+                        transferOk = false;
+                        job->error = std::string("读取本地文件失败: ") + strerror(errno);
+                        break;
+                    }
+                }
+                libssh2_sftp_close(fh);
+                job->ok = transferOk;
+                job->bytesTransferred = total;
+            }
+        }
     }
 
     libssh2_sftp_shutdown(sftp);
@@ -1564,6 +1664,10 @@ static void completeAsyncSshWork(napi_env env, napi_status status, void* data) {
         napi_value strVal = nullptr;
         napi_create_string_utf8(env, job->textResult.data(), job->textResult.size(), &strVal);
         napi_resolve_deferred(env, job->deferred, strVal);
+    } else if (job->op == SftpOpKind::DOWNLOAD_TO_FD || job->op == SftpOpKind::UPLOAD_FROM_FD) {
+        napi_value numVal = nullptr;
+        napi_create_int64(env, job->bytesTransferred, &numVal);
+        napi_resolve_deferred(env, job->deferred, numVal);
     } else {
         napi_value undef = nullptr;
         napi_get_undefined(env, &undef);
@@ -1602,11 +1706,22 @@ static napi_value enqueueAsyncWork(napi_env env, napi_callback_info info, SftpOp
         return promise;
     }
 
-    if (minArgs >= 2) {
-        job->path = getNapiDirectString(env, args[1]);
-    }
-    if (minArgs >= 3) {
-        job->arg2 = getNapiDirectString(env, args[2]);
+    if (op == SftpOpKind::DOWNLOAD_TO_FD && argc >= 3) {
+        int64_t fdVal = -1;
+        napi_get_value_int64(env, args[2], &fdVal);
+        job->localFd = static_cast<int>(fdVal);
+    } else if (op == SftpOpKind::UPLOAD_FROM_FD && argc >= 3) {
+        int64_t fdVal = -1;
+        napi_get_value_int64(env, args[1], &fdVal);
+        job->localFd = static_cast<int>(fdVal);
+        job->path = getNapiDirectString(env, args[2]);
+    } else {
+        if (minArgs >= 2) {
+            job->path = getNapiDirectString(env, args[1]);
+        }
+        if (minArgs >= 3) {
+            job->arg2 = getNapiDirectString(env, args[2]);
+        }
     }
 
     napi_value resourceName = nullptr;
@@ -1650,6 +1765,12 @@ static napi_value NapiSftpChmod(napi_env env, napi_callback_info info) {
 }
 static napi_value NapiSftpDelete(napi_env env, napi_callback_info info) {
     return enqueueAsyncWork(env, info, SftpOpKind::DELETE_PATH, 2);
+}
+static napi_value NapiSftpDownloadToFd(napi_env env, napi_callback_info info) {
+    return enqueueAsyncWork(env, info, SftpOpKind::DOWNLOAD_TO_FD, 3);
+}
+static napi_value NapiSftpUploadFromFd(napi_env env, napi_callback_info info) {
+    return enqueueAsyncWork(env, info, SftpOpKind::UPLOAD_FROM_FD, 3);
 }
 
 static napi_value NapiRemoveKnownHost(napi_env env, napi_callback_info info) {
@@ -1702,6 +1823,8 @@ static napi_value Init(napi_env env, napi_value exports) {
         { "sftpRename", nullptr, NapiSftpRename, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpChmod", nullptr, NapiSftpChmod, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpDelete", nullptr, NapiSftpDelete, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpDownloadToFd", nullptr, NapiSftpDownloadToFd, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpUploadFromFd", nullptr, NapiSftpUploadFromFd, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "removeKnownHost", nullptr, NapiRemoveKnownHost, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "clearKnownHosts", nullptr, NapiClearKnownHosts, nullptr, nullptr, nullptr, napi_default, nullptr }
     };

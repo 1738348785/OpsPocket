@@ -116,14 +116,16 @@ export struct SnippetBugTab {
       // Header
       Row({ space: 8 }) {
         Text('指令与排错库')
-          .fontSize(20)
+          .fontSize(19)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.palette().textPrimary)
+          .maxLines(1)
           .layoutWeight(1)
 
         Button('搜索')
-          .height(34)
+          .height(32)
           .fontSize(12)
+          .padding({ left: 10, right: 10 })
           .backgroundColor(this.palette().bgInput)
           .fontColor(this.palette().textPrimary)
           .onClick(() => {
@@ -131,8 +133,9 @@ export struct SnippetBugTab {
           })
 
         Button('+ 新建')
-          .height(34)
+          .height(32)
           .fontSize(12)
+          .padding({ left: 11, right: 11 })
           .backgroundColor(this.palette().primary)
           .fontColor(Color.White)
           .onClick(() => {

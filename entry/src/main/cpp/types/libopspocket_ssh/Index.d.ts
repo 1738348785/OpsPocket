@@ -51,6 +51,8 @@ export const sftpMkdir: (config: NativeHostConfig, dirPath: string) => Promise<v
 export const sftpRename: (config: NativeHostConfig, oldPath: string, newPath: string) => Promise<void>;
 export const sftpChmod: (config: NativeHostConfig, filePath: string, octalMode: string) => Promise<void>;
 export const sftpDelete: (config: NativeHostConfig, targetPath: string) => Promise<void>;
+export const sftpDownloadToFd: (config: NativeHostConfig, remotePath: string, localFd: number) => Promise<number>;
+export const sftpUploadFromFd: (config: NativeHostConfig, localFd: number, remotePath: string) => Promise<number>;
 
 export const removeKnownHost: (knownHostsPath: string, host: string, port: number) => boolean;
 export const clearKnownHosts: (knownHostsPath: string) => boolean;

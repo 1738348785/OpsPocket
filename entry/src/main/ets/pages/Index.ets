@@ -1,3 +1,4 @@
+import { KeyboardAvoidMode } from '@kit.ArkUI';
 import { BreakpointSystem, isWideScreen } from '../common/BreakpointSystem';
 import { ThemePalette, getPalette } from '../common/ThemeManager';
 import { HostListTab } from './host/HostListTab';
@@ -54,12 +55,24 @@ struct Index {
   @State currentIndex: number = 0;
   @State refreshTick: number = 0;
   private tabsController: TabsController = new TabsController();
+  private prevKeyboardMode: KeyboardAvoidMode = KeyboardAvoidMode.OFFSET;
 
   aboutToAppear(): void {
     BreakpointSystem.getInstance().register();
+    try {
+      this.prevKeyboardMode = this.getUIContext().getKeyboardAvoidMode();
+      this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    } catch (_err) {
+      // Ignore if UIContext is not ready
+    }
   }
 
   aboutToDisappear(): void {
+    try {
+      this.getUIContext().setKeyboardAvoidMode(this.prevKeyboardMode);
+    } catch (_err) {
+      // Ignore
+    }
     BreakpointSystem.getInstance().unregister();
   }
 

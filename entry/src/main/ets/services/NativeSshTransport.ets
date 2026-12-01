@@ -9,6 +9,12 @@ import { HostItem } from '../model/HostModel';
 import { RemoteFileItem, SftpActionResult, SftpReadResult } from '../model/SftpModel';
 import { ITerminalTransport, TransportCallbacks } from './ITerminalTransport';
 
+export interface SftpTransferResult {
+  ok: boolean;
+  bytes: number;
+  error: string;
+}
+
 export class NativeSshTransport implements ITerminalTransport {
   private sessionId: number = -1;
   private connected: boolean = false;
@@ -218,6 +224,32 @@ export class NativeSshTransport implements ITerminalTransport {
       return { ok: true, error: '' };
     } catch (err) {
       return { ok: false, error: formatErrorMessage(err, 'SFTP 删除失败') };
+    }
+  }
+
+  static async downloadToFd(host: HostItem, remotePath: string, localFd: number): Promise<SftpTransferResult> {
+    try {
+      const bytes: number = await sshNative.sftpDownloadToFd(
+        NativeSshTransport.buildConfig(host),
+        remotePath,
+        localFd
+      );
+      return { ok: true, bytes: bytes, error: '' };
+    } catch (err) {
+      return { ok: false, bytes: 0, error: formatErrorMessage(err, 'SFTP 下载失败') };
+    }
+  }
+
+  static async uploadFromFd(host: HostItem, localFd: number, remotePath: string): Promise<SftpTransferResult> {
+    try {
+      const bytes: number = await sshNative.sftpUploadFromFd(
+        NativeSshTransport.buildConfig(host),
+        localFd,
+        remotePath
+      );
+      return { ok: true, bytes: bytes, error: '' };
+    } catch (err) {
+      return { ok: false, bytes: 0, error: formatErrorMessage(err, 'SFTP 上传失败') };
     }
   }
 }

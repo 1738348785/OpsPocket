@@ -154,68 +154,83 @@ export struct HostListTab {
 
   build() {
     Column() {
-      // Top header bar
-      Row({ space: 10 }) {
-        Column({ space: 2 }) {
+      // Top header bar (2 clean full-width rows prevent title/subtitle squeeze on narrow phones)
+      Column({ space: 4 }) {
+        Row({ space: 6 }) {
           Text('OpsPocket 主机')
-            .fontSize(20)
+            .fontSize(19)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.palette().textPrimary)
-          Text(this.hosts.length > 0 ? this.getHostSummaryText() : 'SSH 远程网关 · 本地仿真演练沙箱')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+
+          Button('引擎')
+            .height(32)
             .fontSize(12)
-            .fontColor(this.palette().textSecondary)
+            .padding({ left: 10, right: 10 })
+            .backgroundColor(this.palette().bgInput)
+            .fontColor(this.palette().textPrimary)
+            .onClick(() => {
+              router.pushUrl({ url: Routes.SSH_GATEWAY });
+            })
+
+          Button('搜索')
+            .height(32)
+            .fontSize(12)
+            .padding({ left: 10, right: 10 })
+            .backgroundColor(this.palette().bgInput)
+            .fontColor(this.palette().textPrimary)
+            .onClick(() => {
+              router.pushUrl({ url: Routes.GLOBAL_SEARCH });
+            })
+
+          Button('+ 新增')
+            .height(32)
+            .fontSize(12)
+            .padding({ left: 11, right: 11 })
+            .backgroundColor(this.palette().primary)
+            .fontColor(Color.White)
+            .onClick(() => {
+              this.openHostDialog(createDefaultHost(), false);
+            })
         }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
+        .width('100%')
 
-        Button('SSH引擎')
-          .height(34)
+        Text(this.hosts.length > 0 ? this.getHostSummaryText() : 'SSH 远程直连 · 本地仿真演练沙箱')
+          .width('100%')
           .fontSize(12)
-          .backgroundColor(this.palette().bgInput)
-          .fontColor(this.palette().textPrimary)
-          .onClick(() => {
-            router.pushUrl({ url: Routes.SSH_GATEWAY });
-          })
-
-        Button('搜索')
-          .height(34)
-          .fontSize(12)
-          .backgroundColor(this.palette().bgInput)
-          .fontColor(this.palette().textPrimary)
-          .onClick(() => {
-            router.pushUrl({ url: Routes.GLOBAL_SEARCH });
-          })
-
-        Button('+ 新增')
-          .height(34)
-          .fontSize(12)
-          .backgroundColor(this.palette().primary)
-          .fontColor(Color.White)
-          .onClick(() => {
-            this.openHostDialog(createDefaultHost(), false);
-          })
+          .fontColor(this.palette().textSecondary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 14, bottom: 10 })
+      .padding({ left: 16, right: 16, top: 12, bottom: 10 })
       .backgroundColor(this.palette().bgCard)
+      .border({ width: { bottom: 0.5 }, color: this.palette().border })
 
       // Group filter pills
-      Row({ space: 8 }) {
-        ForEach(HOST_GROUPS, (grp: string) => {
-          Text(grp)
-            .fontSize(13)
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-            .borderRadius(16)
-            .backgroundColor(this.selectedGroup === grp ? this.palette().primary : this.palette().bgCard)
-            .fontColor(this.selectedGroup === grp ? Color.White : this.palette().textSecondary)
-            .onClick(() => {
-              this.selectedGroup = grp;
-              this.loadInitial();
-            })
-        }, (grp: string) => grp)
+      Scroll() {
+        Row({ space: 8 }) {
+          ForEach(HOST_GROUPS, (grp: string) => {
+            Text(grp)
+              .fontSize(13)
+              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+              .borderRadius(16)
+              .backgroundColor(this.selectedGroup === grp ? this.palette().primary : this.palette().bgCard)
+              .fontColor(this.selectedGroup === grp ? Color.White : this.palette().textSecondary)
+              .onClick(() => {
+                this.selectedGroup = grp;
+                this.loadInitial();
+              })
+          }, (grp: string) => grp)
+        }
+        .padding({ left: 14, right: 14, top: 10, bottom: 8 })
       }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .align(Alignment.Start)
       .width('100%')
-      .padding({ left: 16, right: 16, top: 10, bottom: 8 })
 
       if (this.isLoading && !this.isRefreshing) {
         LoadingStateView({ message: '正在加载主机资产...' })
@@ -312,11 +327,12 @@ export struct HostListTab {
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
                       }
 
-                      Row({ space: 8 }) {
-                        Button('打开终端')
+                      Row({ space: 6 }) {
+                        Button('终端')
                           .layoutWeight(1)
-                          .height(34)
+                          .height(32)
                           .fontSize(12)
+                          .padding({ left: 8, right: 8 })
                           .backgroundColor(AppColors.BG_TERMINAL)
                           .fontColor(AppColors.TEXT_TERMINAL_CYAN)
                           .onClick(() => {
@@ -327,10 +343,11 @@ export struct HostListTab {
                             });
                           })
 
-                        Button('SFTP 文件')
+                        Button('SFTP')
                           .layoutWeight(1)
-                          .height(34)
+                          .height(32)
                           .fontSize(12)
+                          .padding({ left: 8, right: 8 })
                           .backgroundColor(this.palette().primaryLight)
                           .fontColor(this.palette().primary)
                           .onClick(() => {
@@ -343,8 +360,9 @@ export struct HostListTab {
 
                         if (item.mode === 'ssh') {
                           Button('测连通')
-                            .height(34)
+                            .height(32)
                             .fontSize(12)
+                            .padding({ left: 11, right: 11 })
                             .backgroundColor(this.palette().bgInput)
                             .fontColor(this.palette().textPrimary)
                             .onClick(() => {
@@ -356,8 +374,9 @@ export struct HostListTab {
                             })
                         } else {
                           Button('重置')
-                            .height(34)
+                            .height(32)
                             .fontSize(12)
+                            .padding({ left: 11, right: 11 })
                             .backgroundColor(this.palette().bgInput)
                             .fontColor(this.palette().textSecondary)
                             .onClick(() => {
@@ -367,8 +386,9 @@ export struct HostListTab {
                         }
 
                         Button('编辑')
-                          .height(34)
+                          .height(32)
                           .fontSize(12)
+                          .padding({ left: 11, right: 11 })
                           .backgroundColor(this.palette().bgInput)
                           .fontColor(this.palette().textSecondary)
                           .onClick(() => {
