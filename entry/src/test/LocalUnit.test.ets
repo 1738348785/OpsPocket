@@ -36,6 +36,7 @@ import {
   SseChatStreamAccumulator,
   Utf8StreamDecoder,
   buildRenderedChatMessages,
+  classifyOfflineAgentIntent,
   extractHostPortFromText,
   extractShellCommandFromText,
   isLocalApiEndpoint,
@@ -402,6 +403,18 @@ export default function localUnitTest() {
       plainAcc.finish();
       expect(plainAcc.getContent()).assertEqual('OK fallback');
       expect(plainAcc.getReasoningContent()).assertEqual('thought');
+    });
+
+    it('classifyOfflineAgentIntentRoutesPresetsWithoutKeywordCollisions', 0, () => {
+      expect(classifyOfflineAgentIntent('帮我解析 api.deepseek.com 的 DNS 记录')).assertEqual('dns_lookup');
+      expect(classifyOfflineAgentIntent('帮我扫描 127.0.0.1 的常用端口状态')).assertEqual('scan_ports');
+      expect(classifyOfflineAgentIntent('帮我检查 www.baidu.com 的 TLS 证书有效期和指纹')).assertEqual('tls_cert');
+      expect(classifyOfflineAgentIntent('帮我查看当前有哪些主机和沙箱')).assertEqual('list_hosts');
+      expect(classifyOfflineAgentIntent('有哪些未解决的排查中故障？')).assertEqual('list_open_bugs');
+      expect(classifyOfflineAgentIntent('分析一下 Nginx 502 和磁盘 98% 怎么排查')).assertEqual('nginx_502_disk');
+      expect(classifyOfflineAgentIntent('把刚才的问题归档到排错日志')).assertEqual('archive_bug');
+      expect(classifyOfflineAgentIntent('帮我记录一下这个问题')).assertEqual('archive_bug');
+      expect(classifyOfflineAgentIntent('帮我探测 10.0.0.1:8080 通不通')).assertEqual('probe_tcp');
     });
   });
 }

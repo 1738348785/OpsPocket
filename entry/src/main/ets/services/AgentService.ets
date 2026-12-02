@@ -11,11 +11,13 @@ import {
   HostPortTarget,
   ModelFetchResult,
   ModelProfileItem,
+  OfflineAgentIntent,
   SseChatStreamAccumulator,
   SseDeltaResult,
   SseToolCallItem,
   ToolCallRecord,
   Utf8StreamDecoder,
+  classifyOfflineAgentIntent,
   extractHostPortFromText,
   extractShellCommandFromText,
   isLocalApiEndpoint,
@@ -953,8 +955,8 @@ export class AgentService {
     hooks?: AgentStreamHooks
   ): Promise<AgentReply> {
     await delayMs(200);
-    const promptLower: string = prompt.toLowerCase();
     const lower: string = `${prompt}\n${contextLog}`.toLowerCase();
+    const intent: OfflineAgentIntent = classifyOfflineAgentIntent(prompt, contextLog);
     const calls: ToolCallRecord[] = [];
 
     const runTool = async (toolName: string, rawArgs: string): Promise<ToolCallRecord> => {
@@ -965,13 +967,7 @@ export class AgentService {
       return rec;
     };
 
-    const wantsArchive: boolean =
-      promptLower.includes('记录') ||
-      promptLower.includes('归档') ||
-      promptLower.includes('写入排错') ||
-      (promptLower.includes('保存') &&
-        (promptLower.includes('日志') || promptLower.includes('排错') || promptLower.includes('问题') || promptLower.includes('bug')));
-    if (wantsArchive) {
+    if (intent === 'archive_bug') {
       let lastAssistNote: string = `由 OpsPocket AI Agent 根据会话自动归档。原始描述：${prompt}`;
       let lastAssistCmd: string = 'ss -tulpn && df -h';
       for (let i = history.length - 1; i >= 0; i--) {
@@ -1000,7 +996,7 @@ export class AgentService {
       };
     }
 
-    if (promptLower.includes('未解决') || promptLower.includes('待排查') || promptLower.includes('故障列表') || promptLower.includes('open bug')) {
+    if (intent === 'list_open_bugs') {
       const rec: ToolCallRecord = await runTool('list_open_bugs', '{}');
       return {
         ok: true,
@@ -1012,7 +1008,7 @@ export class AgentService {
       };
     }
 
-    if (promptLower.includes('证书') || promptLower.includes('tls') || promptLower.includes('ssl')) {
+    if (intent === 'tls_cert') {
       const target: string = AgentService.extractDomainOrHost(prompt) !== ''
         ? AgentService.extractDomainOrHost(prompt)
         : AgentService.extractDomainOrHost(contextLog);
@@ -1029,7 +1025,7 @@ export class AgentService {
       };
     }
 
-    if (promptLower.includes('dns') || promptLower.includes('解析域名') || promptLower.includes('域名解析')) {
+    if (intent === 'dns_lookup') {
       const target: string = AgentService.extractDomainOrHost(prompt) !== ''
         ? AgentService.extractDomainOrHost(prompt)
         : AgentService.extractDomainOrHost(contextLog);
@@ -1046,24 +1042,29 @@ export class AgentService {
       };
     }
 
-    if (promptLower.includes('扫端口') || promptLower.includes('端口扫描') || promptLower.includes('scan')) {
+    if (intent === 'scan_ports') {
       const target: string = AgentService.extractDomainOrHost(prompt) !== ''
         ? AgentService.extractDomainOrHost(prompt)
         : AgentService.extractDomainOrHost(contextLog);
       const hostOnly: string = (target !== '' ? target : '127.0.0.1').split(':')[0];
-      const scanArgs: ScanPortsArgs = { host: hostOnly };
+      const strippedHost: string = target !== '' ? prompt.replace(target, ' ') : prompt;
+      const explicitPortsMatch: RegExpMatchArray | null = strippedHost.match(/\b(\d{1,5}(?:\s*-\s*\d{1,5}|\s*,\s*\d{1,5})+)\b/);
+      const scanArgs: ScanPortsArgs = explicitPortsMatch !== null
+        ? { host: hostOnly, ports: explicitPortsMatch[1].replace(/\s+/g, '') }
+        : { host: hostOnly };
       const rec: ToolCallRecord = await runTool('scan_ports', JSON.stringify(scanArgs));
+      const cmdSuffix: string = scanArgs.ports !== undefined && scanArgs.ports !== '' ? ` ${scanArgs.ports}` : '';
       return {
         ok: true,
-        content: `### 端口并发扫描结果\n已调用原生 C++ 工具 \`scan_ports\` 对 **${hostOnly}** 完成常用端口扫描：\n\n\`\`\`text\n${rec.resultSummary}\n\`\`\``,
+        content: `### 端口并发扫描结果\n已调用原生 C++ 工具 \`scan_ports\` 对 **${hostOnly}** 完成端口扫描：\n\n\`\`\`text\n${rec.resultSummary}\n\`\`\``,
         reasoningContent: '',
-        suggestedCommand: `scan ${hostOnly}`,
+        suggestedCommand: `scan ${hostOnly}${cmdSuffix}`,
         toolCalls: calls,
         errorMessage: ''
       };
     }
 
-    if (promptLower.includes('探测') || promptLower.includes('测端口') || promptLower.includes('通不通') || promptLower.includes('连通')) {
+    if (intent === 'probe_tcp') {
       const target: HostPortTarget | null = extractHostPortFromText(prompt, contextLog);
       const targetHost: string = target !== null ? target.host : '127.0.0.1';
       const targetPort: number = target !== null ? target.port : 22;
@@ -1083,7 +1084,7 @@ export class AgentService {
       };
     }
 
-    if (promptLower.includes('主机') || promptLower.includes('服务器') || promptLower.includes('host') || promptLower.includes('沙箱')) {
+    if (intent === 'list_hosts') {
       const rec: ToolCallRecord = await runTool('list_hosts', '{}');
       return {
         ok: true,
@@ -1095,7 +1096,7 @@ export class AgentService {
       };
     }
 
-    if (lower.includes('cuda') || lower.includes('显存') || lower.includes('gpu') || lower.includes('ops-trainer') || lower.includes('4096')) {
+    if (intent === 'gpu_oom') {
       const kwArgs: SearchCmdArgs = { keyword: 'oom' };
       await runTool('search_commands', JSON.stringify(kwArgs));
       return {
@@ -1113,7 +1114,7 @@ export class AgentService {
       };
     }
 
-    if (lower.includes('502') || lower.includes('nginx') || lower.includes('no space') || lower.includes('磁盘') || lower.includes('98%')) {
+    if (intent === 'nginx_502_disk') {
       const kw: string = lower.includes('502') || lower.includes('nginx') ? '502' : '磁盘';
       const kwArgs: SearchCmdArgs = { keyword: kw };
       await runTool('search_commands', JSON.stringify(kwArgs));
@@ -1132,7 +1133,7 @@ export class AgentService {
       };
     }
 
-    if (promptLower.includes('清空') || promptLower.includes('删掉所有') || promptLower.includes('格式化') || promptLower.includes('rm -rf')) {
+    if (intent === 'danger_cleanup') {
       return {
         ok: true,
         content: '检测到危险文件清理意图，已生成带高危拦截保护的命令建议，执行前务必核对路径！',
@@ -1143,7 +1144,7 @@ export class AgentService {
       };
     }
 
-    if (promptLower.includes('端口') || promptLower.includes('8080') || promptLower.includes('占用')) {
+    if (intent === 'port_process_help') {
       const kwArgs: SearchCmdArgs = { keyword: '端口' };
       const rec: ToolCallRecord = await runTool('search_commands', JSON.stringify(kwArgs));
       return {
@@ -1156,7 +1157,7 @@ export class AgentService {
       };
     }
 
-    if (lower.includes('内存') || lower.includes('oom') || lower.includes('进程')) {
+    if (intent === 'memory_oom_help') {
       return {
         ok: true,
         content: '建议先通过 `free -m` 确认可用内存，再按内存占用降序排查前 10 个进程。',

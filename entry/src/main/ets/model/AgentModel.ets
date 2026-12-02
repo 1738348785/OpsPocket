@@ -856,3 +856,130 @@ export class SseChatStreamAccumulator {
     return this.rawBody;
   }
 }
+
+export type OfflineAgentIntent =
+  | 'archive_bug'
+  | 'list_open_bugs'
+  | 'tls_cert'
+  | 'dns_lookup'
+  | 'scan_ports'
+  | 'probe_tcp'
+  | 'list_hosts'
+  | 'gpu_oom'
+  | 'nginx_502_disk'
+  | 'danger_cleanup'
+  | 'port_process_help'
+  | 'memory_oom_help'
+  | 'fallback_search';
+
+export function classifyOfflineAgentIntent(prompt: string, contextLog: string = ''): OfflineAgentIntent {
+  const promptLower: string = prompt.toLowerCase();
+  const lower: string = `${prompt}\n${contextLog}`.toLowerCase();
+
+  // Archive only on explicit persistence intent, avoiding false positives on nouns like "DNS 记录".
+  const wantsArchive: boolean =
+    promptLower.includes('归档') ||
+    promptLower.includes('写入排错') ||
+    promptLower.includes('记录排错') ||
+    promptLower.includes('记录故障') ||
+    promptLower.includes('记录bug') ||
+    promptLower.includes('记录 bug') ||
+    promptLower.includes('记录问题') ||
+    promptLower.includes('记录刚才') ||
+    promptLower.includes('记录本次') ||
+    promptLower.includes('记录一下') ||
+    promptLower.includes('记录下来') ||
+    promptLower.includes('记一下') ||
+    (promptLower.includes('保存') &&
+      (promptLower.includes('日志') ||
+        promptLower.includes('排错') ||
+        promptLower.includes('问题') ||
+        promptLower.includes('bug') ||
+        promptLower.includes('故障')));
+  if (wantsArchive) {
+    return 'archive_bug';
+  }
+
+  if (
+    promptLower.includes('未解决') ||
+    promptLower.includes('待排查') ||
+    promptLower.includes('故障列表') ||
+    promptLower.includes('open bug')
+  ) {
+    return 'list_open_bugs';
+  }
+
+  if (promptLower.includes('证书') || promptLower.includes('tls') || promptLower.includes('ssl')) {
+    return 'tls_cert';
+  }
+
+  if (promptLower.includes('dns') || promptLower.includes('解析域名') || promptLower.includes('域名解析')) {
+    return 'dns_lookup';
+  }
+
+  if (
+    promptLower.includes('扫端口') ||
+    promptLower.includes('端口扫描') ||
+    promptLower.includes('scan') ||
+    (promptLower.includes('扫描') && promptLower.includes('端口'))
+  ) {
+    return 'scan_ports';
+  }
+
+  if (
+    promptLower.includes('探测') ||
+    promptLower.includes('测端口') ||
+    promptLower.includes('通不通') ||
+    promptLower.includes('连通')
+  ) {
+    return 'probe_tcp';
+  }
+
+  if (
+    promptLower.includes('主机') ||
+    promptLower.includes('服务器') ||
+    promptLower.includes('host') ||
+    promptLower.includes('沙箱')
+  ) {
+    return 'list_hosts';
+  }
+
+  if (
+    lower.includes('cuda') ||
+    lower.includes('显存') ||
+    lower.includes('gpu') ||
+    lower.includes('ops-trainer') ||
+    lower.includes('4096')
+  ) {
+    return 'gpu_oom';
+  }
+
+  if (
+    lower.includes('502') ||
+    lower.includes('nginx') ||
+    lower.includes('no space') ||
+    lower.includes('磁盘') ||
+    lower.includes('98%')
+  ) {
+    return 'nginx_502_disk';
+  }
+
+  if (
+    promptLower.includes('清空') ||
+    promptLower.includes('删掉所有') ||
+    promptLower.includes('格式化') ||
+    promptLower.includes('rm -rf')
+  ) {
+    return 'danger_cleanup';
+  }
+
+  if (promptLower.includes('端口') || promptLower.includes('8080') || promptLower.includes('占用')) {
+    return 'port_process_help';
+  }
+
+  if (lower.includes('内存') || lower.includes('oom') || lower.includes('进程')) {
+    return 'memory_oom_help';
+  }
+
+  return 'fallback_search';
+}
