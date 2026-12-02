@@ -1,5 +1,4 @@
 import sshNative, {
-  LocalCertInfo,
   LocalDnsResult,
   LocalNetInterface,
   LocalPingResult,
@@ -11,7 +10,7 @@ import sshNative, {
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
-import { connection, http, socket } from '@kit.NetworkKit';
+import { connection, http } from '@kit.NetworkKit';
 import {
   computeCidrSummaryText,
   fromBase64,
@@ -41,6 +40,7 @@ import { HostItem } from '../model/HostModel';
 import { RemoteFileItem, SftpActionResult, SftpReadResult } from '../model/SftpModel';
 import { ITerminalTransport, TransportCallbacks } from './ITerminalTransport';
 import { NativeSshTransport } from './NativeSshTransport';
+import { inspectTlsEndpoint, TlsInspectResult } from './TlsInspectService';
 
 const MAX_LOCAL_TEXT_BYTES: number = 512 * 1024;
 const ANSI_CYAN: string = '\x1b[36m';
@@ -966,102 +966,40 @@ export class LocalShellTransport implements ITerminalTransport {
     if (rawTarget === '') {
       return '用法: tls <host[:port]> [port]  (别名: ssl)';
     }
-    let host: string = rawTarget;
-    let port: number = 443;
-    if (rawTarget.startsWith('[')) {
-      const closeIdx: number = rawTarget.indexOf(']');
-      if (closeIdx > 1) {
-        host = rawTarget.substring(1, closeIdx);
-        const rest: string = rawTarget.substring(closeIdx + 1);
-        if (rest.startsWith(':') && /^\d+$/.test(rest.substring(1))) {
-          const parsedPort: number = parseInt(rest.substring(1), 10);
-          if (parsedPort >= 1 && parsedPort <= 65535) {
-            port = parsedPort;
-          }
-        }
-      }
+    const explicitPort: string = (args.length >= 2 && /^\d+$/.test(args[1])) ? args[1] : '';
+    const res: TlsInspectResult = await inspectTlsEndpoint(rawTarget, explicitPort, 6000);
+    if (!res.ok) {
+      return `${ANSI_RED}TLS 连接 ${res.host}:${res.port} 失败: ${res.error}${ANSI_RESET}`;
+    }
+
+    const out: string[] = [];
+    out.push(`${ANSI_CYAN}TLS Handshake ${res.host}:${res.port}${ANSI_RESET} (${res.latencyMs} ms)`);
+    out.push(`Protocol : ${ANSI_GREEN}${res.protocol}${ANSI_RESET}`);
+    out.push(`Cipher   : ${res.cipherSuite}`);
+    if (res.cert === null || !res.cert.ok) {
+      out.push(`${ANSI_YELLOW}Cert Warn: ${res.cert !== null ? res.cert.error : res.error}${ANSI_RESET}`);
     } else {
-      const firstColon: number = rawTarget.indexOf(':');
-      const lastColon: number = rawTarget.lastIndexOf(':');
-      if (firstColon > 0 && firstColon === lastColon && /^\d+$/.test(rawTarget.substring(lastColon + 1))) {
-        host = rawTarget.substring(0, lastColon);
-        const parsedPort: number = parseInt(rawTarget.substring(lastColon + 1), 10);
-        if (parsedPort >= 1 && parsedPort <= 65535) {
-          port = parsedPort;
-        }
-      } else if (args.length >= 2 && /^\d+$/.test(args[1])) {
-        const posPort: number = parseInt(args[1], 10);
-        if (posPort >= 1 && posPort <= 65535) {
-          port = posPort;
-        }
+      const certInfo = res.cert;
+      const expColor: string = certInfo.isExpired
+        ? ANSI_RED
+        : (certInfo.daysRemaining <= 14 ? ANSI_YELLOW : ANSI_GREEN);
+      const expStatus: string = certInfo.isExpired
+        ? '已过期'
+        : `剩余 ${certInfo.daysRemaining} 天`;
+      out.push(`Subject  : ${certInfo.subject}`);
+      out.push(`Issuer   : ${certInfo.issuer}`);
+      out.push(`ValidFrom: ${certInfo.notBefore}`);
+      out.push(`ValidTo  : ${certInfo.notAfter} (${expColor}${expStatus}${ANSI_RESET})`);
+      out.push(`PubKey   : ${certInfo.pubKeyInfo} · Sig: ${certInfo.sigAlg}`);
+      out.push(`Serial   : ${certInfo.serialHex}`);
+      out.push(`SHA-256  : ${certInfo.sha256Fingerprint}`);
+      if (certInfo.sanList.length > 0) {
+        const sanPreview: string = certInfo.sanList.slice(0, 8).join(', ');
+        const extra: string = certInfo.sanList.length > 8 ? ` (+${certInfo.sanList.length - 8} more)` : '';
+        out.push(`SANs     : ${sanPreview}${extra}`);
       }
     }
-    if (rawTarget.startsWith('[') && args.length >= 2 && /^\d+$/.test(args[1])) {
-      const posPort: number = parseInt(args[1], 10);
-      if (posPort >= 1 && posPort <= 65535) {
-        port = posPort;
-      }
-    }
-
-    const isIpv6Literal: boolean = host.includes(':');
-    const addrFamily: number = isIpv6Literal ? 2 : 1;
-    const bindAddr: string = isIpv6Literal ? '::' : '0.0.0.0';
-    const tls: socket.TLSSocket = socket.constructTLSSocketInstance();
-    const startMs: number = Date.now();
-    try {
-      await tls.bind({ address: bindAddr, port: 0, family: addrFamily });
-      await tls.connect({
-        address: { address: host, port: port, family: addrFamily },
-        secureOptions: {},
-        skipRemoteValidation: true,
-        timeout: 6000
-      });
-      const rtt: number = Date.now() - startMs;
-      const protocol: string = await tls.getProtocol();
-      const ciphers: string[] = await tls.getCipherSuite();
-      const remoteCert: socket.X509CertRawData = await tls.getRemoteCertificate();
-      const certInfo: LocalCertInfo = sshNative.localInspectX509Cert(
-        remoteCert.data,
-        remoteCert.encodingFormat === 1
-      );
-
-      const out: string[] = [];
-      out.push(`${ANSI_CYAN}TLS Handshake ${host}:${port}${ANSI_RESET} (${rtt} ms)`);
-      out.push(`Protocol : ${ANSI_GREEN}${protocol}${ANSI_RESET}`);
-      out.push(`Cipher   : ${ciphers.length > 0 ? ciphers.join(', ') : '(negotiated)'}`);
-      if (!certInfo.ok) {
-        out.push(`${ANSI_YELLOW}Cert Warn: ${certInfo.error}${ANSI_RESET}`);
-      } else {
-        const expColor: string = certInfo.isExpired
-          ? ANSI_RED
-          : (certInfo.daysRemaining <= 14 ? ANSI_YELLOW : ANSI_GREEN);
-        const expStatus: string = certInfo.isExpired
-          ? '已过期'
-          : `剩余 ${certInfo.daysRemaining} 天`;
-        out.push(`Subject  : ${certInfo.subject}`);
-        out.push(`Issuer   : ${certInfo.issuer}`);
-        out.push(`ValidFrom: ${certInfo.notBefore}`);
-        out.push(`ValidTo  : ${certInfo.notAfter} (${expColor}${expStatus}${ANSI_RESET})`);
-        out.push(`PubKey   : ${certInfo.pubKeyInfo} · Sig: ${certInfo.sigAlg}`);
-        out.push(`Serial   : ${certInfo.serialHex}`);
-        out.push(`SHA-256  : ${certInfo.sha256Fingerprint}`);
-        if (certInfo.sanList.length > 0) {
-          const sanPreview: string = certInfo.sanList.slice(0, 8).join(', ');
-          const extra: string = certInfo.sanList.length > 8 ? ` (+${certInfo.sanList.length - 8} more)` : '';
-          out.push(`SANs     : ${sanPreview}${extra}`);
-        }
-      }
-      return out.join('\n');
-    } catch (err) {
-      const e: BusinessError = err as BusinessError;
-      return `${ANSI_RED}TLS 连接 ${host}:${port} 失败: ${e.message}${ANSI_RESET}`;
-    } finally {
-      try {
-        await tls.close();
-      } catch (_closeErr) {
-        // Ignore close errors
-      }
-    }
+    return out.join('\n');
   }
 
   private async queryActiveDnsServers(): Promise<string[]> {

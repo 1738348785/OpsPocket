@@ -36,6 +36,15 @@ export interface NativeProbeResult {
   message: string;
 }
 
+export interface NativeExecResult {
+  ok: boolean;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  error: string;
+}
+
 export interface NativeKnownHostEntry {
   target: string;
   host: string;
@@ -64,6 +73,7 @@ export const resizeShell: (sessionId: number, cols: number, rows: number) => boo
 export const closeShell: (sessionId: number) => void;
 
 export const probeSsh: (config: NativeHostConfig) => Promise<NativeProbeResult>;
+export const sshExec: (config: NativeHostConfig, command: string, timeoutMs?: number) => Promise<NativeExecResult>;
 
 export const sftpListDir: (config: NativeHostConfig, dirPath: string) => Promise<NativeSftpEntry[]>;
 export const sftpListDirResolved: (config: NativeHostConfig, dirPath: string) => Promise<NativeSftpListResult>;

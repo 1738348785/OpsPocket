@@ -13,12 +13,15 @@ import {
   parseShellPipeline
 } from '../main/ets/common/LocalShellParser';
 import {
+  base64ToBytes,
+  bytesToBase64,
   computeBaseSummaryText,
   formatBaseValue,
   fromBase64,
   ipToInt,
   parseBaseInput,
   parseLocalDateTimeMs,
+  stringToUtf8Bytes,
   toBase64
 } from '../main/ets/common/CalcUtils';
 import {
@@ -30,12 +33,16 @@ import {
   trimReplayBuffer
 } from '../main/ets/common/Utils';
 import {
+  SseChatStreamAccumulator,
+  Utf8StreamDecoder,
   buildRenderedChatMessages,
   extractHostPortFromText,
   extractShellCommandFromText,
   isLocalApiEndpoint,
   normalizeBaseUrl,
-  parseModelIdsFromJson
+  parseInlineMarkdownSpans,
+  parseModelIdsFromJson,
+  splitMessageContentBlocks
 } from '../main/ets/model/AgentModel';
 import { HostItem, sortHostsForCommandPicker } from '../main/ets/model/HostModel';
 
@@ -308,6 +315,91 @@ export default function localUnitTest() {
       const longBuf: string = 'line1\nline2\nline3\nline4';
       const trimmed: string = trimReplayBuffer(longBuf, 14);
       expect(trimmed).assertEqual('line3\nline4');
+    });
+
+    it('markdownParserHandlesHeadingsListsQuotesInlineAndStreamingFence', 0, () => {
+      const md: string =
+        '### 排错结论\n' +
+        '> 根因：**磁盘满载** 导致 `nginx` 写失败\n' +
+        '- 清理日志 `rm /var/log/huge.log`\n' +
+        '1. 重启服务\n' +
+        '```bash\n' +
+        'systemctl restart nginx\n' +
+        '```';
+      const blocks = splitMessageContentBlocks(md);
+      expect(blocks.length).assertEqual(5);
+      expect(blocks[0].kind).assertEqual('heading');
+      expect(blocks[0].level).assertEqual(3);
+      expect(blocks[1].kind).assertEqual('quote');
+      expect(blocks[2].kind).assertEqual('list');
+      expect(blocks[2].lang).assertEqual('•');
+      expect(blocks[3].kind).assertEqual('list');
+      expect(blocks[3].lang).assertEqual('1.');
+      expect(blocks[4].isCode).assertTrue();
+      expect(blocks[4].lang).assertEqual('bash');
+
+      const spans = parseInlineMarkdownSpans('查看 **502** 与 `ss -tulpn` 日志');
+      expect(spans.length).assertEqual(5);
+      expect(spans[1].kind).assertEqual('bold');
+      expect(spans[1].text).assertEqual('502');
+      expect(spans[3].kind).assertEqual('code');
+      expect(spans[3].text).assertEqual('ss -tulpn');
+
+      const openFenceBlocks = splitMessageContentBlocks('先执行：\n```sh\ndf -h');
+      expect(openFenceBlocks.length).assertEqual(2);
+      expect(openFenceBlocks[1].isCode).assertTrue();
+      expect(openFenceBlocks[1].lang).assertEqual('sh');
+      expect(openFenceBlocks[1].text).assertEqual('df -h');
+    });
+
+    it('utf8StreamDecoderHandlesSplitMultibyteChunksAndBase64Bytes', 0, () => {
+      const fullBytes: Uint8Array = stringToUtf8Bytes('你好🚀Ops');
+      const decoder: Utf8StreamDecoder = new Utf8StreamDecoder();
+      let combined: string = '';
+      // Split deliberately inside 3-byte Chinese and 4-byte emoji sequences
+      combined += decoder.push(fullBytes.slice(0, 2));
+      combined += decoder.push(fullBytes.slice(2, 7));
+      combined += decoder.push(fullBytes.slice(7));
+      combined += decoder.flush();
+      expect(combined).assertEqual('你好🚀Ops');
+
+      const raw: Uint8Array = new Uint8Array([0, 1, 127, 128, 254, 255]);
+      const encoded: string = bytesToBase64(raw);
+      const decoded: Uint8Array | null = base64ToBytes(encoded);
+      expect(decoded !== null).assertTrue();
+      expect(decoded?.length).assertEqual(6);
+      expect(decoded?.[0]).assertEqual(0);
+      expect(decoded?.[5]).assertEqual(255);
+      expect(base64ToBytes('bad!b64')).assertNull();
+    });
+
+    it('sseAccumulatorParsesStreamingReasoningToolsAndJsonFallback', 0, () => {
+      const acc: SseChatStreamAccumulator = new SseChatStreamAccumulator();
+      const d1 = acc.pushChunk('data: {"choices":[{"delta":{"reasoning_content":"先查"}}]}\n\n');
+      expect(d1.reasoningDelta).assertEqual('先查');
+      const d2 = acc.pushChunk('data: {"choices":[{"delta":{"reasoning_content":"主机","content":"结果："}}]}\n');
+      expect(d2.reasoningDelta).assertEqual('主机');
+      expect(d2.contentDelta).assertEqual('结果：');
+      acc.pushChunk('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"dns_lookup","arguments":"{\\"host\\":"}}]}}]}\n');
+      acc.pushChunk('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"example.com\\"}"}}]}}]}\n');
+      const dEnd = acc.pushChunk('data: [DONE]\n\n');
+      expect(dEnd.done).assertTrue();
+      acc.finish();
+
+      expect(acc.getReasoningContent()).assertEqual('先查主机');
+      expect(acc.getContent()).assertEqual('结果：');
+      const tcs = acc.getToolCalls();
+      expect(tcs.length).assertEqual(1);
+      expect(tcs[0].id).assertEqual('call_1');
+      expect(tcs[0].functionName).assertEqual('dns_lookup');
+      expect(tcs[0].argumentsText).assertEqual('{"host":"example.com"}');
+
+      // Non-SSE plain JSON fallback
+      const plainAcc: SseChatStreamAccumulator = new SseChatStreamAccumulator();
+      plainAcc.pushChunk('{"choices":[{"message":{"content":"OK fallback","reasoning_content":"thought"}}]}');
+      plainAcc.finish();
+      expect(plainAcc.getContent()).assertEqual('OK fallback');
+      expect(plainAcc.getReasoningContent()).assertEqual('thought');
     });
   });
 }

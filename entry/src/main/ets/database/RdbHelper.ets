@@ -1,12 +1,20 @@
 import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
+import { fileIo } from '@kit.CoreFileKit';
 import { MockShellTransport } from '../services/MockShellTransport';
 import { TerminalSessionManager } from '../services/TerminalSessionManager';
 import { PrefsHelper } from './PrefsHelper';
 
-const STORE_CONFIG: relationalStore.StoreConfig = {
+const ENCRYPTED_STORE_CONFIG: relationalStore.StoreConfig = {
+  name: 'OpsPocket_enc.db',
+  securityLevel: relationalStore.SecurityLevel.S2,
+  encrypt: true
+};
+
+const LEGACY_STORE_CONFIG: relationalStore.StoreConfig = {
   name: 'OpsPocket.db',
-  securityLevel: relationalStore.SecurityLevel.S1
+  securityLevel: relationalStore.SecurityLevel.S1,
+  encrypt: false
 };
 
 const SQL_CREATE_HOST: string = `
@@ -45,6 +53,7 @@ CREATE TABLE IF NOT EXISTS chat_message (
   session_id TEXT NOT NULL,
   role TEXT NOT NULL,
   content TEXT NOT NULL,
+  reasoning_text TEXT NOT NULL DEFAULT '',
   tool_calls_json TEXT NOT NULL,
   suggested_command TEXT NOT NULL,
   created_at INTEGER NOT NULL
@@ -131,6 +140,7 @@ interface ImportBackupPayload {
 export class RdbHelper {
   private static instance: RdbHelper | null = null;
   private store: relationalStore.RdbStore | null = null;
+  private encrypted: boolean = false;
 
   private constructor() {}
 
@@ -141,18 +151,190 @@ export class RdbHelper {
     return RdbHelper.instance;
   }
 
+  isDatabaseEncrypted(): boolean {
+    return this.encrypted;
+  }
+
   async init(context: common.UIAbilityContext): Promise<void> {
     if (this.store !== null) {
       return;
     }
-    this.store = await relationalStore.getRdbStore(context, STORE_CONFIG);
+    try {
+      this.store = await relationalStore.getRdbStore(context, ENCRYPTED_STORE_CONFIG);
+      this.encrypted = true;
+    } catch (_encErr) {
+      this.store = await relationalStore.getRdbStore(context, LEGACY_STORE_CONFIG);
+      this.encrypted = false;
+    }
     await this.store.executeSql(SQL_CREATE_HOST);
     await this.ensureHostColumns();
     await this.store.executeSql(SQL_CREATE_SNIPPET);
     await this.store.executeSql(SQL_CREATE_CHAT);
+    await this.ensureChatColumns();
     await this.store.executeSql(SQL_CREATE_TOOL_HISTORY);
+    if (this.encrypted) {
+      await this.migrateFromLegacyUnencryptedStoreIfNeeded(context);
+    }
     await this.seedIfEmpty();
     await this.ensureLocalTerminalSeeded();
+  }
+
+  private legacyDbExists(context: common.UIAbilityContext): boolean {
+    try {
+      const legacyPath: string = `${context.databaseDir}/rdb/OpsPocket.db`;
+      return fileIo.accessSync(legacyPath);
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  private async migrateFromLegacyUnencryptedStoreIfNeeded(context: common.UIAbilityContext): Promise<void> {
+    if (this.store === null) {
+      return;
+    }
+    const prefs: PrefsHelper = PrefsHelper.getInstance();
+    const alreadyMigrated: boolean = await prefs.getBoolean('rdb_enc_migrated', false);
+    if (alreadyMigrated) {
+      return;
+    }
+    if (!this.legacyDbExists(context)) {
+      await prefs.setBoolean('rdb_enc_migrated', true);
+      return;
+    }
+
+    const curHosts: number = await this.countTable(this.store, 'host_item');
+    const curSnips: number = await this.countTable(this.store, 'snippet_bug_item');
+    const curChats: number = await this.countTable(this.store, 'chat_message');
+    if (curHosts > 0 || curSnips > 0 || curChats > 0) {
+      await prefs.setBoolean('rdb_enc_migrated', true);
+      return;
+    }
+
+    try {
+      const legacy: relationalStore.RdbStore = await relationalStore.getRdbStore(context, LEGACY_STORE_CONFIG);
+      try {
+        await this.copyLegacyHosts(legacy, this.store);
+        await this.copyLegacySnippets(legacy, this.store);
+        await this.copyLegacyChats(legacy, this.store);
+        await this.copyLegacyToolHistory(legacy, this.store);
+      } finally {
+        try {
+          await legacy.close();
+        } catch (_closeErr) {
+          // Ignore close failure
+        }
+      }
+      try {
+        await relationalStore.deleteRdbStore(context, LEGACY_STORE_CONFIG.name);
+      } catch (_delErr) {
+        // Ignore cleanup failure; data is safely in encrypted store
+      }
+      await prefs.setBoolean('rdb_enc_migrated', true);
+    } catch (_migErr) {
+      // Keep legacy DB untouched if migration failed so next launch can retry
+    }
+  }
+
+  private async copyLegacyHosts(src: relationalStore.RdbStore, dst: relationalStore.RdbStore): Promise<void> {
+    try {
+      const rs: relationalStore.ResultSet = await src.querySql('SELECT * FROM host_item ORDER BY id ASC');
+      try {
+        while (rs.goToNextRow()) {
+          const authIdx: number = rs.getColumnIndex('auth_type');
+          const keyIdx: number = rs.getColumnIndex('private_key');
+          const bucket: relationalStore.ValuesBucket = {
+            'name': rs.getString(rs.getColumnIndex('name')),
+            'mode': rs.getString(rs.getColumnIndex('mode')),
+            'host': rs.getString(rs.getColumnIndex('host')),
+            'port': rs.getLong(rs.getColumnIndex('port')),
+            'username': rs.getString(rs.getColumnIndex('username')),
+            'password': rs.getString(rs.getColumnIndex('password')),
+            'auth_type': authIdx >= 0 ? rs.getString(authIdx) : 'password',
+            'private_key': keyIdx >= 0 ? rs.getString(keyIdx) : '',
+            'group_name': rs.getString(rs.getColumnIndex('group_name')),
+            'remark': rs.getString(rs.getColumnIndex('remark')),
+            'is_pinned': rs.getLong(rs.getColumnIndex('is_pinned')),
+            'updated_at': rs.getLong(rs.getColumnIndex('updated_at'))
+          };
+          await dst.insert('host_item', bucket);
+        }
+      } finally {
+        rs.close();
+      }
+    } catch (_err) {
+      // Legacy table may not exist
+    }
+  }
+
+  private async copyLegacySnippets(src: relationalStore.RdbStore, dst: relationalStore.RdbStore): Promise<void> {
+    try {
+      const rs: relationalStore.ResultSet = await src.querySql('SELECT * FROM snippet_bug_item ORDER BY id ASC');
+      try {
+        while (rs.goToNextRow()) {
+          const bucket: relationalStore.ValuesBucket = {
+            'kind': rs.getString(rs.getColumnIndex('kind')),
+            'title': rs.getString(rs.getColumnIndex('title')),
+            'category': rs.getString(rs.getColumnIndex('category')),
+            'command_text': rs.getString(rs.getColumnIndex('command_text')),
+            'note': rs.getString(rs.getColumnIndex('note')),
+            'status': rs.getString(rs.getColumnIndex('status')),
+            'is_favorite': rs.getLong(rs.getColumnIndex('is_favorite')),
+            'updated_at': rs.getLong(rs.getColumnIndex('updated_at'))
+          };
+          await dst.insert('snippet_bug_item', bucket);
+        }
+      } finally {
+        rs.close();
+      }
+    } catch (_err) {
+      // Legacy table may not exist
+    }
+  }
+
+  private async copyLegacyChats(src: relationalStore.RdbStore, dst: relationalStore.RdbStore): Promise<void> {
+    try {
+      const rs: relationalStore.ResultSet = await src.querySql('SELECT * FROM chat_message ORDER BY id ASC');
+      try {
+        while (rs.goToNextRow()) {
+          const reasonIdx: number = rs.getColumnIndex('reasoning_text');
+          const bucket: relationalStore.ValuesBucket = {
+            'session_id': rs.getString(rs.getColumnIndex('session_id')),
+            'role': rs.getString(rs.getColumnIndex('role')),
+            'content': rs.getString(rs.getColumnIndex('content')),
+            'reasoning_text': reasonIdx >= 0 ? rs.getString(reasonIdx) : '',
+            'tool_calls_json': rs.getString(rs.getColumnIndex('tool_calls_json')),
+            'suggested_command': rs.getString(rs.getColumnIndex('suggested_command')),
+            'created_at': rs.getLong(rs.getColumnIndex('created_at'))
+          };
+          await dst.insert('chat_message', bucket);
+        }
+      } finally {
+        rs.close();
+      }
+    } catch (_err) {
+      // Legacy table may not exist
+    }
+  }
+
+  private async copyLegacyToolHistory(src: relationalStore.RdbStore, dst: relationalStore.RdbStore): Promise<void> {
+    try {
+      const rs: relationalStore.ResultSet = await src.querySql('SELECT * FROM tool_history ORDER BY id ASC');
+      try {
+        while (rs.goToNextRow()) {
+          const bucket: relationalStore.ValuesBucket = {
+            'tool_type': rs.getString(rs.getColumnIndex('tool_type')),
+            'input_summary': rs.getString(rs.getColumnIndex('input_summary')),
+            'output_summary': rs.getString(rs.getColumnIndex('output_summary')),
+            'created_at': rs.getLong(rs.getColumnIndex('created_at'))
+          };
+          await dst.insert('tool_history', bucket);
+        }
+      } finally {
+        rs.close();
+      }
+    } catch (_err) {
+      // Legacy table may not exist
+    }
   }
 
   private async ensureHostColumns(): Promise<void> {
@@ -166,6 +348,17 @@ export class RdbHelper {
     }
     try {
       await this.store.executeSql("ALTER TABLE host_item ADD COLUMN private_key TEXT NOT NULL DEFAULT ''");
+    } catch (_e) {
+      // Column already exists
+    }
+  }
+
+  private async ensureChatColumns(): Promise<void> {
+    if (this.store === null) {
+      return;
+    }
+    try {
+      await this.store.executeSql("ALTER TABLE chat_message ADD COLUMN reasoning_text TEXT NOT NULL DEFAULT ''");
     } catch (_e) {
       // Column already exists
     }

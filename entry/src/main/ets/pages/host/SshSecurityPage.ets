@@ -4,6 +4,8 @@ import { AppColors } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, showToast } from '../../common/Utils';
 import { PrefsHelper } from '../../database/PrefsHelper';
+import { RdbHelper } from '../../database/RdbHelper';
+import { SecretVault } from '../../database/SecretVault';
 import { NativeSshTransport } from '../../services/NativeSshTransport';
 import { ConfirmActionDialog } from '../../components/dialogs/CommonDialogs';
 
@@ -13,6 +15,8 @@ struct SshSecurityPage {
   @StorageProp('darkMode') isDark: boolean = false;
   @State sshLiveMode: boolean = true;
   @State strictHostKey: boolean = false;
+  @State dbEncrypted: boolean = false;
+  @State vaultHardwareBacked: boolean = false;
   @State knownHosts: NativeKnownHostEntry[] = [];
 
   private clearAllDialog: CustomDialogController | null = null;
@@ -33,6 +37,8 @@ struct SshSecurityPage {
     const prefs: PrefsHelper = PrefsHelper.getInstance();
     this.sshLiveMode = await prefs.getSshLiveMode();
     this.strictHostKey = await prefs.getStrictHostKey();
+    this.dbEncrypted = RdbHelper.getInstance().isDatabaseEncrypted();
+    this.vaultHardwareBacked = SecretVault.getInstance().isHardwareBacked();
     this.refreshKnownHosts();
   }
 
@@ -150,6 +156,68 @@ struct SshSecurityPage {
             .backgroundColor(this.palette().bgInput)
             .borderRadius(10)
             .alignItems(HorizontalAlign.Start)
+          }
+          .width('100%')
+          .padding(16)
+          .backgroundColor(this.palette().bgCard)
+          .borderRadius(14)
+          .shadow(getCardShadow(this.isDark))
+          .alignItems(HorizontalAlign.Start)
+
+          // Local Data & Credential Encryption Status Card
+          Column({ space: 10 }) {
+            Text('本地数据与凭据加密状态')
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.palette().textPrimary)
+
+            Row({ space: 10 }) {
+              Column({ space: 2 }) {
+                Text('RdbStore 数据库加密 (S2)')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.palette().textPrimary)
+                Text('主机密码、SSH 私钥与会话记录落盘加密保护')
+                  .fontSize(11)
+                  .fontColor(this.palette().textMuted)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              Text(this.dbEncrypted ? '已开启 AES' : '兼容模式')
+                .fontSize(11)
+                .fontWeight(FontWeight.Bold)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .borderRadius(8)
+                .backgroundColor(this.dbEncrypted ? this.palette().successBg : this.palette().warningBg)
+                .fontColor(this.dbEncrypted ? AppColors.SUCCESS : AppColors.WARNING)
+            }
+            .width('100%')
+
+            Divider().color(this.palette().border).strokeWidth(0.5)
+
+            Row({ space: 10 }) {
+              Column({ space: 2 }) {
+                Text('HUKS 密钥库保护 API Key')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.palette().textPrimary)
+                Text('大模型 API Key 经系统 HUKS AES-256-GCM 加密后存储')
+                  .fontSize(11)
+                  .fontColor(this.palette().textMuted)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              Text(this.vaultHardwareBacked ? 'HUKS 已激活' : '兼容降级')
+                .fontSize(11)
+                .fontWeight(FontWeight.Bold)
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .borderRadius(8)
+                .backgroundColor(this.vaultHardwareBacked ? this.palette().successBg : this.palette().warningBg)
+                .fontColor(this.vaultHardwareBacked ? AppColors.SUCCESS : AppColors.WARNING)
+            }
+            .width('100%')
           }
           .width('100%')
           .padding(16)

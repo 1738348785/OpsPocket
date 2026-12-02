@@ -29,7 +29,7 @@ export struct ToolsHomeTab {
   private clearHistoryDialog: CustomDialogController | null = null;
 
   private readonly gridItems: ToolGridEntry[] = [
-    { key: 'probe', badge: 'TCP', title: 'TCP / HTTP 探针', subtitle: '单端口与常用端口扫描', route: Routes.NET_PROBE, calcTab: 0 },
+    { key: 'probe', badge: 'NET', title: '网络诊断探针', subtitle: 'TCP 扫描 / HTTP / DNS / TLS', route: Routes.NET_PROBE, calcTab: 0 },
     { key: 'chmod', badge: '755', title: 'chmod 权限计算', subtitle: '九宫格 rwx 八进制转换', route: Routes.OPS_CALC, calcTab: 0 },
     { key: 'cron', badge: 'CRON', title: 'Cron 表达式', subtitle: '定时预设与中文释义', route: Routes.OPS_CALC, calcTab: 1 },
     { key: 'cidr', badge: '/24', title: 'IPv4 / CIDR 子网', subtitle: '掩码、广播与可用主机', route: Routes.OPS_CALC, calcTab: 2 },

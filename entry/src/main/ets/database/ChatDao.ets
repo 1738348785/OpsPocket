@@ -6,11 +6,14 @@ export class ChatDao {
   private static readRow(rs: relationalStore.ResultSet): ChatMessageItem {
     const roleStr: string = rs.getString(rs.getColumnIndex('role'));
     const role: ChatRole = roleStr === 'user' ? 'user' : (roleStr === 'tool' ? 'tool' : 'assistant');
+    const reasonIdx: number = rs.getColumnIndex('reasoning_text');
+    const reasoningText: string = reasonIdx >= 0 ? rs.getString(reasonIdx) : '';
     return {
       id: rs.getLong(rs.getColumnIndex('id')),
       sessionId: rs.getString(rs.getColumnIndex('session_id')),
       role: role,
       content: rs.getString(rs.getColumnIndex('content')),
+      reasoningText: reasoningText,
       toolCallsJson: rs.getString(rs.getColumnIndex('tool_calls_json')),
       suggestedCommand: rs.getString(rs.getColumnIndex('suggested_command')),
       createdAt: rs.getLong(rs.getColumnIndex('created_at'))
@@ -145,6 +148,7 @@ export class ChatDao {
       'session_id': msg.sessionId,
       'role': msg.role,
       'content': msg.content,
+      'reasoning_text': msg.reasoningText ?? '',
       'tool_calls_json': msg.toolCallsJson,
       'suggested_command': msg.suggestedCommand,
       'created_at': msg.createdAt > 0 ? msg.createdAt : Date.now()

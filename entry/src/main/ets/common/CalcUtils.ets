@@ -246,9 +246,8 @@ export function utf8BytesToString(bytes: number[]): string {
   return out;
 }
 
-export function toBase64(str: string): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   const table: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  const bytes: Uint8Array = stringToUtf8Bytes(str);
   let out: string = '';
   for (let i = 0; i < bytes.length; i += 3) {
     const b0: number = bytes[i];
@@ -263,14 +262,14 @@ export function toBase64(str: string): string {
   return out;
 }
 
-export function fromBase64(b64: string): string {
+export function base64ToBytes(b64: string): Uint8Array | null {
   const table: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   const clean: string = b64.replace(/\s+/g, '');
   if (clean.length === 0 || clean.length % 4 !== 0) {
-    return '[错误] 不是有效的 Base64 字符串';
+    return null;
   }
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
-    return '[错误] 包含非法 Base64 字符或填充格式错误';
+    return null;
   }
   const bytes: number[] = [];
   for (let i = 0; i < clean.length; i += 4) {
@@ -281,7 +280,7 @@ export function fromBase64(b64: string): string {
     const c2: number = ch2 === '=' ? 0 : table.indexOf(ch2);
     const c3: number = ch3 === '=' ? 0 : table.indexOf(ch3);
     if (c0 < 0 || c1 < 0 || (ch2 !== '=' && c2 < 0) || (ch3 !== '=' && c3 < 0)) {
-      return '[错误] 包含非法 Base64 字符';
+      return null;
     }
     const triplet: number = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
     bytes.push((triplet >> 16) & 0xff);
@@ -292,7 +291,30 @@ export function fromBase64(b64: string): string {
       bytes.push(triplet & 0xff);
     }
   }
-  return utf8BytesToString(bytes);
+  return new Uint8Array(bytes);
+}
+
+export function toBase64(str: string): string {
+  return bytesToBase64(stringToUtf8Bytes(str));
+}
+
+export function fromBase64(b64: string): string {
+  const clean: string = b64.replace(/\s+/g, '');
+  if (clean.length === 0 || clean.length % 4 !== 0) {
+    return '[错误] 不是有效的 Base64 字符串';
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) {
+    return '[错误] 包含非法 Base64 字符或填充格式错误';
+  }
+  const decoded: Uint8Array | null = base64ToBytes(clean);
+  if (decoded === null) {
+    return '[错误] 包含非法 Base64 字符';
+  }
+  const nums: number[] = [];
+  for (let i = 0; i < decoded.length; i++) {
+    nums.push(decoded[i]);
+  }
+  return utf8BytesToString(nums);
 }
 
 export function parseLocalDateTimeMs(raw: string): number {

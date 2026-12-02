@@ -440,7 +440,7 @@ export struct ProfileTab {
             Text('SSH 安全与连接设置')
               .fontSize(14)
               .fontColor(this.palette().textPrimary)
-            Text('管理 SSH 连接模式与 known_hosts 主机指纹')
+            Text('管理主机指纹、严格校验与本地加密状态')
               .fontSize(11)
               .fontColor(this.palette().textMuted)
           }

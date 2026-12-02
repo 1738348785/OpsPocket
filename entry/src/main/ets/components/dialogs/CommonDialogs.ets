@@ -394,3 +394,129 @@ export struct TargetHostPickerDialog {
     .borderRadius(16)
   }
 }
+
+@CustomDialog
+export struct RemoteExecConfirmDialog {
+  @StorageProp('darkMode') isDark: boolean = false;
+  controller?: CustomDialogController;
+  hostName: string = '';
+  hostEndpoint: string = '';
+  commandText: string = '';
+  dangerReason: string = '';
+  onDecision: (approved: boolean) => void = () => {};
+  private decided: boolean = false;
+
+  aboutToDisappear(): void {
+    if (!this.decided) {
+      this.decided = true;
+      this.onDecision(false);
+    }
+  }
+
+  private resolve(approved: boolean): void {
+    if (!this.decided) {
+      this.decided = true;
+      this.onDecision(approved);
+    }
+    this.controller?.close();
+  }
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
+
+  build() {
+    Column({ space: 12 }) {
+      Row({ space: 8 }) {
+        Text('SSH')
+          .fontSize(11)
+          .fontWeight(FontWeight.Bold)
+          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          .borderRadius(6)
+          .backgroundColor(this.dangerReason !== '' ? this.palette().dangerBg : this.palette().primaryLight)
+          .fontColor(this.dangerReason !== '' ? AppColors.DANGER : this.palette().primary)
+
+        Text('AI 请求远程执行授权')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.dangerReason !== '' ? AppColors.DANGER : this.palette().textPrimary)
+          .layoutWeight(1)
+      }
+      .width('100%')
+
+      Column({ space: 2 }) {
+        Text(`目标主机：${this.hostName}`)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.palette().textPrimary)
+        Text(this.hostEndpoint)
+          .fontSize(11)
+          .fontFamily('monospace')
+          .fontColor(this.palette().textSecondary)
+      }
+      .width('100%')
+      .padding(10)
+      .backgroundColor(this.palette().bgInput)
+      .borderRadius(10)
+      .alignItems(HorizontalAlign.Start)
+
+      if (this.dangerReason !== '') {
+        Column({ space: 3 }) {
+          Text('高危命令安全预警')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AppColors.DANGER)
+          Text(this.dangerReason)
+            .fontSize(12)
+            .fontColor(AppColors.DANGER)
+        }
+        .width('100%')
+        .padding(10)
+        .backgroundColor(this.palette().dangerBg)
+        .borderRadius(10)
+        .alignItems(HorizontalAlign.Start)
+      }
+
+      Column({ space: 4 }) {
+        Text('待执行命令（超时上限 10 秒）')
+          .fontSize(11)
+          .fontColor(this.palette().textMuted)
+        Text(this.commandText)
+          .width('100%')
+          .padding(10)
+          .fontSize(12)
+          .fontFamily('monospace')
+          .fontColor(this.dangerReason !== '' ? '#FCA5A5' : AppColors.TEXT_TERMINAL_GREEN)
+          .backgroundColor(AppColors.BG_TERMINAL)
+          .borderRadius(8)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+
+      Row({ space: 10 }) {
+        Button('拒绝')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(this.palette().bgInput)
+          .fontColor(this.palette().textSecondary)
+          .onClick(() => {
+            this.resolve(false);
+          })
+        Button(this.dangerReason !== '' ? '仍要授权执行' : '授权执行')
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(this.dangerReason !== '' ? AppColors.DANGER : this.palette().primary)
+          .fontColor(Color.White)
+          .onClick(() => {
+            this.resolve(true);
+          })
+      }
+      .margin({ top: 2 })
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
+    .padding(18)
+    .backgroundColor(this.palette().bgCard)
+    .borderRadius(16)
+  }
+}

@@ -1,6 +1,7 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { ModelProfileItem, ProfileInfo } from '../model/AgentModel';
+import { isEncryptedSecret, SecretVault } from './SecretVault';
 
 const PREFS_NAME: string = 'opspocket_prefs';
 
@@ -36,6 +37,7 @@ export class PrefsHelper {
       return;
     }
     this.pref = await preferences.getPreferences(context, PREFS_NAME);
+    await SecretVault.getInstance().init();
     const seeded: boolean = await this.getBoolean('prefs_seeded', false);
     if (!seeded) {
       const defaults: ModelProfileItem[] = [
@@ -79,6 +81,34 @@ export class PrefsHelper {
       }
     }
     this.strictHostKeyCache = await this.getBoolean('ssh_strict_host_key', false);
+    await this.migratePlaintextApiKeys();
+  }
+
+  private async migratePlaintextApiKeys(): Promise<void> {
+    if (!SecretVault.getInstance().isHardwareBacked()) {
+      return;
+    }
+    const raw: string = await this.getString('models_json', '[]');
+    try {
+      const parsed: ModelProfileItem[] = JSON.parse(raw) as ModelProfileItem[];
+      if (!Array.isArray(parsed)) {
+        return;
+      }
+      let needsRewrite: boolean = false;
+      for (let i = 0; i < parsed.length; i++) {
+        const keyVal: string = typeof parsed[i].apiKey === 'string' ? parsed[i].apiKey : '';
+        if (keyVal !== '' && !isEncryptedSecret(keyVal)) {
+          needsRewrite = true;
+          break;
+        }
+      }
+      if (needsRewrite) {
+        const decrypted: ModelProfileItem[] = await this.getModels();
+        await this.saveModels(decrypted);
+      }
+    } catch (_err) {
+      // Ignore malformed stored models
+    }
   }
 
   private async getString(key: string, defVal: string): Promise<string> {
@@ -258,14 +288,17 @@ export class PrefsHelper {
       if (!Array.isArray(parsed)) {
         return [];
       }
+      const vault: SecretVault = SecretVault.getInstance();
       const normalized: ModelProfileItem[] = [];
       for (let i = 0; i < parsed.length; i++) {
         const item: ModelProfileItem = parsed[i];
+        const rawKey: string = typeof item.apiKey === 'string' ? item.apiKey : '';
+        const plainKey: string = rawKey !== '' ? await vault.decrypt(rawKey) : '';
         normalized.push({
           id: item.id,
           name: item.name,
           baseUrl: item.baseUrl,
-          apiKey: item.apiKey,
+          apiKey: plainKey,
           modelName: item.modelName,
           temperature: item.temperature,
           cachedModels: Array.isArray(item.cachedModels) ? item.cachedModels : []
@@ -278,7 +311,22 @@ export class PrefsHelper {
   }
 
   async saveModels(models: ModelProfileItem[]): Promise<void> {
-    await this.setString('models_json', JSON.stringify(models));
+    const vault: SecretVault = SecretVault.getInstance();
+    const toStore: ModelProfileItem[] = [];
+    for (let i = 0; i < models.length; i++) {
+      const item: ModelProfileItem = models[i];
+      const encKey: string = item.apiKey !== '' ? await vault.encrypt(item.apiKey) : '';
+      toStore.push({
+        id: item.id,
+        name: item.name,
+        baseUrl: item.baseUrl,
+        apiKey: encKey,
+        modelName: item.modelName,
+        temperature: item.temperature,
+        cachedModels: Array.isArray(item.cachedModels) ? item.cachedModels.slice() : []
+      });
+    }
+    await this.setString('models_json', JSON.stringify(toStore));
   }
 
   async getActiveModel(): Promise<ModelProfileItem | null> {

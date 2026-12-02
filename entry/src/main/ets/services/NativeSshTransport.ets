@@ -1,4 +1,5 @@
 import sshNative, {
+  NativeExecResult,
   NativeHostConfig,
   NativeKeypairResult,
   NativeKnownHostEntry,
@@ -54,6 +55,32 @@ export class NativeSshTransport implements ITerminalTransport {
         latencyMs: 0,
         fingerprint: '',
         message: formatErrorMessage(err, 'SSH 连接测试失败')
+      };
+    }
+  }
+
+  static async execCommand(host: HostItem, command: string, timeoutMs: number = 10000): Promise<NativeExecResult> {
+    const cleanCmd: string = command.trim();
+    if (cleanCmd === '') {
+      return {
+        ok: false,
+        exitCode: -1,
+        stdout: '',
+        stderr: '',
+        durationMs: 0,
+        error: '待执行命令不能为空'
+      };
+    }
+    try {
+      return await sshNative.sshExec(NativeSshTransport.buildConfig(host), cleanCmd, timeoutMs);
+    } catch (err) {
+      return {
+        ok: false,
+        exitCode: -1,
+        stdout: '',
+        stderr: '',
+        durationMs: 0,
+        error: formatErrorMessage(err, 'SSH 远端命令执行失败')
       };
     }
   }

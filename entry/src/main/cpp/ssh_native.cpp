@@ -39,6 +39,8 @@
 namespace {
 
 constexpr size_t kMaxSftpReadBytes = 512 * 1024;
+constexpr size_t kMaxExecStdoutBytes = 32 * 1024;
+constexpr size_t kMaxExecStderrBytes = 16 * 1024;
 constexpr int kMaxSftpDeleteDepth = 32;
 constexpr int kConnectTimeoutMs = 8000;
 
@@ -92,6 +94,15 @@ struct ProbeOutcome {
     int64_t latencyMs = 0;
     std::string fingerprint;
     std::string message;
+};
+
+struct ExecOutcome {
+    bool ok = false;
+    int exitCode = -1;
+    std::string stdoutText;
+    std::string stderrText;
+    int64_t durationMs = 0;
+    std::string error;
 };
 
 static std::string getNapiString(napi_env env, napi_value obj, const char* key, const std::string& defVal = "") {
@@ -1517,6 +1528,7 @@ static bool isSshTransportDropError(LIBSSH2_SESSION* session) {
 
 enum class SftpOpKind {
     PROBE,
+    EXEC_COMMAND,
     LIST_DIR,
     LIST_DIR_RESOLVED,
     READ_FILE,
@@ -1536,12 +1548,14 @@ struct AsyncOpWork {
     std::string path;
     std::string arg2;
     int localFd = -1;
+    int timeoutMs = 10000;
     int64_t expectedTotalBytes = 0;
     int64_t bytesTransferred = 0;
     bool ok = false;
     std::string error;
     std::string textResult;
     ProbeOutcome probeResult;
+    ExecOutcome execResult;
     std::vector<SshEntry> entries;
     napi_threadsafe_function tsfnProgress = nullptr;
     napi_deferred deferred = nullptr;
@@ -1933,6 +1947,8 @@ static void executeAsyncSshWork(napi_env env, void* data) {
         job->error = err;
         if (job->op == SftpOpKind::PROBE) {
             job->probeResult = { false, rtt, "", err };
+        } else if (job->op == SftpOpKind::EXEC_COMMAND) {
+            job->execResult = { false, -1, "", "", rtt, err };
         }
         return;
     }
@@ -1947,6 +1963,164 @@ static void executeAsyncSshWork(napi_env env, void* data) {
             conn.fingerprint,
             "SSH 连接与认证成功 (" + conn.fingerprint + ")"
         };
+        return;
+    }
+
+    if (job->op == SftpOpKind::EXEC_COMMAND) {
+        int clampedTimeoutMs = std::max(2000, std::min(20000, job->timeoutMs));
+        LIBSSH2_CHANNEL* channel = libssh2_channel_open_session(conn.session);
+        if (channel == nullptr) {
+            auto rtt = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count();
+            job->execResult = {
+                false,
+                -1,
+                "",
+                "",
+                rtt,
+                describeSshSessionError(conn.session, "打开 SSH 执行通道失败")
+            };
+            return;
+        }
+
+        if (libssh2_channel_exec(channel, job->path.c_str()) != 0) {
+            auto rtt = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count();
+            std::string execErr = describeSshSessionError(conn.session, "远端执行命令失败");
+            libssh2_channel_free(channel);
+            job->execResult = { false, -1, "", "", rtt, execErr };
+            return;
+        }
+
+        libssh2_session_set_blocking(conn.session, 0);
+        auto execStart = std::chrono::steady_clock::now();
+        auto deadline = execStart + std::chrono::milliseconds(clampedTimeoutMs);
+        std::string stdoutBuf;
+        std::string stderrBuf;
+        bool stdoutTruncated = false;
+        bool stderrTruncated = false;
+        bool timedOut = false;
+        std::string ioErr;
+        char buf[4096];
+
+        while (true) {
+            bool readAny = false;
+            bool hitIoError = false;
+            while (true) {
+                ssize_t n = libssh2_channel_read(channel, buf, sizeof(buf));
+                if (n > 0) {
+                    readAny = true;
+                    size_t nSize = static_cast<size_t>(n);
+                    if (stdoutBuf.size() < kMaxExecStdoutBytes) {
+                        size_t take = std::min(nSize, kMaxExecStdoutBytes - stdoutBuf.size());
+                        stdoutBuf.append(buf, take);
+                        if (take < nSize) {
+                            stdoutTruncated = true;
+                        }
+                    } else {
+                        stdoutTruncated = true;
+                    }
+                } else if (n == LIBSSH2_ERROR_EAGAIN || n == 0) {
+                    break;
+                } else {
+                    ioErr = describeSshSessionError(conn.session, "读取标准输出失败");
+                    hitIoError = true;
+                    break;
+                }
+            }
+
+            while (!hitIoError) {
+                ssize_t n = libssh2_channel_read_stderr(channel, buf, sizeof(buf));
+                if (n > 0) {
+                    readAny = true;
+                    size_t nSize = static_cast<size_t>(n);
+                    if (stderrBuf.size() < kMaxExecStderrBytes) {
+                        size_t take = std::min(nSize, kMaxExecStderrBytes - stderrBuf.size());
+                        stderrBuf.append(buf, take);
+                        if (take < nSize) {
+                            stderrTruncated = true;
+                        }
+                    } else {
+                        stderrTruncated = true;
+                    }
+                } else if (n == LIBSSH2_ERROR_EAGAIN || n == 0) {
+                    break;
+                } else {
+                    ioErr = describeSshSessionError(conn.session, "读取错误输出失败");
+                    hitIoError = true;
+                    break;
+                }
+            }
+
+            if (hitIoError || libssh2_channel_eof(channel) != 0) {
+                break;
+            }
+
+            auto now = std::chrono::steady_clock::now();
+            if (now >= deadline) {
+                timedOut = true;
+                break;
+            }
+
+            if (!readAny) {
+                int remainingMs = static_cast<int>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+                int waitMs = std::max(1, std::min(100, remainingMs));
+                int dirs = libssh2_session_block_directions(conn.session);
+                struct pollfd pfd {};
+                pfd.fd = conn.sockFd;
+                pfd.events = POLLIN;
+                if ((dirs & LIBSSH2_SESSION_BLOCK_OUTBOUND) != 0) {
+                    pfd.events |= POLLOUT;
+                }
+                int pr = poll(&pfd, 1, waitMs);
+                if (pr < 0 && errno != EINTR) {
+                    ioErr = std::string("SSH 通道轮询异常: ") + strerror(errno);
+                    break;
+                }
+            }
+        }
+
+        int exitCode = -1;
+        libssh2_session_set_timeout(conn.session, timedOut ? 500 : 2000);
+        libssh2_session_set_blocking(conn.session, 1);
+        libssh2_channel_close(channel);
+        if (!timedOut && ioErr.empty()) {
+            libssh2_channel_wait_closed(channel);
+            exitCode = libssh2_channel_get_exit_status(channel);
+        }
+        libssh2_channel_free(channel);
+
+        if (stdoutBuf.size() > 0) {
+            stdoutBuf.resize(utf8SafePrefixLength(stdoutBuf));
+        }
+        if (stderrBuf.size() > 0) {
+            stderrBuf.resize(utf8SafePrefixLength(stderrBuf));
+        }
+        if (stdoutTruncated) {
+            stdoutBuf += "\n...[stdout 已截断，超过 32KB 上限]";
+        }
+        if (stderrTruncated) {
+            stderrBuf += "\n...[stderr 已截断，超过 16KB 上限]";
+        }
+
+        auto totalMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        if (timedOut) {
+            job->execResult = {
+                false,
+                exitCode,
+                stdoutBuf,
+                stderrBuf,
+                totalMs,
+                "命令执行超时（>" + std::to_string(clampedTimeoutMs) + " ms）"
+            };
+        } else if (!ioErr.empty()) {
+            job->execResult = { false, exitCode, stdoutBuf, stderrBuf, totalMs, ioErr };
+        } else {
+            job->ok = true;
+            job->execResult = { true, exitCode, stdoutBuf, stderrBuf, totalMs, "" };
+        }
         return;
     }
 
@@ -1982,6 +2156,23 @@ static void completeAsyncSshWork(napi_env env, napi_status status, void* data) {
         napi_set_named_property(env, obj, "latencyMs", vLatency);
         napi_set_named_property(env, obj, "fingerprint", vFp);
         napi_set_named_property(env, obj, "message", vMsg);
+        napi_resolve_deferred(env, job->deferred, obj);
+    } else if (job->op == SftpOpKind::EXEC_COMMAND) {
+        napi_value obj = nullptr;
+        napi_create_object(env, &obj);
+        napi_value vOk = nullptr, vCode = nullptr, vOut = nullptr, vErrOut = nullptr, vDur = nullptr, vErr = nullptr;
+        napi_get_boolean(env, job->execResult.ok, &vOk);
+        napi_create_int32(env, job->execResult.exitCode, &vCode);
+        napi_create_string_utf8(env, job->execResult.stdoutText.data(), job->execResult.stdoutText.size(), &vOut);
+        napi_create_string_utf8(env, job->execResult.stderrText.data(), job->execResult.stderrText.size(), &vErrOut);
+        napi_create_int64(env, job->execResult.durationMs, &vDur);
+        napi_create_string_utf8(env, job->execResult.error.c_str(), job->execResult.error.size(), &vErr);
+        napi_set_named_property(env, obj, "ok", vOk);
+        napi_set_named_property(env, obj, "exitCode", vCode);
+        napi_set_named_property(env, obj, "stdout", vOut);
+        napi_set_named_property(env, obj, "stderr", vErrOut);
+        napi_set_named_property(env, obj, "durationMs", vDur);
+        napi_set_named_property(env, obj, "error", vErr);
         napi_resolve_deferred(env, job->deferred, obj);
     } else if (!job->ok) {
         napi_value msg = nullptr;
@@ -2065,6 +2256,16 @@ static napi_value enqueueAsyncWork(napi_env env, napi_callback_info info, SftpOp
         napi_get_value_int64(env, args[1], &fdVal);
         job->localFd = static_cast<int>(fdVal);
         job->path = getNapiDirectString(env, args[2]);
+    } else if (op == SftpOpKind::EXEC_COMMAND) {
+        job->path = getNapiDirectString(env, args[1]);
+        if (argc >= 3 && args[2] != nullptr) {
+            napi_valuetype t = napi_undefined;
+            if (napi_typeof(env, args[2], &t) == napi_ok && t == napi_number) {
+                int64_t tMs = 10000;
+                napi_get_value_int64(env, args[2], &tMs);
+                job->timeoutMs = static_cast<int>(tMs);
+            }
+        }
     } else {
         if (minArgs >= 2) {
             job->path = getNapiDirectString(env, args[1]);
@@ -2072,6 +2273,15 @@ static napi_value enqueueAsyncWork(napi_env env, napi_callback_info info, SftpOp
         if (minArgs >= 3) {
             job->arg2 = getNapiDirectString(env, args[2]);
         }
+    }
+
+    if (op == SftpOpKind::EXEC_COMMAND && trimLine(job->path).empty()) {
+        delete job;
+        napi_value msg = nullptr, errObj = nullptr;
+        napi_create_string_utf8(env, "执行命令不能为空", NAPI_AUTO_LENGTH, &msg);
+        napi_create_error(env, nullptr, msg, &errObj);
+        napi_reject_deferred(env, deferred, errObj);
+        return promise;
     }
 
     bool requiresPath = (op == SftpOpKind::READ_FILE || op == SftpOpKind::WRITE_FILE ||
@@ -2107,6 +2317,9 @@ static napi_value enqueueAsyncWork(napi_env env, napi_callback_info info, SftpOp
 
 static napi_value NapiProbeSsh(napi_env env, napi_callback_info info) {
     return enqueueAsyncWork(env, info, SftpOpKind::PROBE, 1);
+}
+static napi_value NapiSshExec(napi_env env, napi_callback_info info) {
+    return enqueueAsyncWork(env, info, SftpOpKind::EXEC_COMMAND, 2);
 }
 static napi_value NapiSftpListDir(napi_env env, napi_callback_info info) {
     return enqueueAsyncWork(env, info, SftpOpKind::LIST_DIR, 2);
@@ -2593,6 +2806,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         { "resizeShell", nullptr, NapiResizeShell, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "closeShell", nullptr, NapiCloseShell, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "probeSsh", nullptr, NapiProbeSsh, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sshExec", nullptr, NapiSshExec, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpListDir", nullptr, NapiSftpListDir, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpListDirResolved", nullptr, NapiSftpListDirResolved, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpReadFile", nullptr, NapiSftpReadFile, nullptr, nullptr, nullptr, napi_default, nullptr },

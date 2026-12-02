@@ -837,7 +837,11 @@ struct TerminalPage {
     const ctxText: string = rawCtx.length > maxCtxChars
       ? `[日志过长，已自动截取末尾 ${maxCtxChars} 字符]\n${rawCtx.slice(-maxCtxChars)}`
       : rawCtx;
-    const reply: AgentReply = await AgentService.askAgent(customPrompt, ctxText);
+    const reply: AgentReply = await AgentService.askAgent(customPrompt, ctxText, [], {
+      onContentDelta: (_delta: string, full: string) => {
+        this.aiAnswer = full;
+      }
+    });
     this.aiThinking = false;
     if (!reply.ok) {
       this.aiAnswer = `诊断失败：${reply.errorMessage}`;
