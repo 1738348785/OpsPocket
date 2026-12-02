@@ -1,5 +1,7 @@
 import sshNative, {
   NativeHostConfig,
+  NativeKeypairResult,
+  NativeKnownHostEntry,
   NativeProbeResult,
   NativeSftpEntry,
   NativeSftpListResult
@@ -23,12 +25,14 @@ export interface SftpListWithPathResult {
 
 export class NativeSshTransport implements ITerminalTransport {
   private sessionId: number = -1;
+  private sftpSessionId: number = -1;
   private connected: boolean = false;
   private cols: number = 80;
   private rows: number = 24;
   private callbacks: TransportCallbacks | null = null;
 
   static buildConfig(host: HostItem): NativeHostConfig {
+    const prefs: PrefsHelper = PrefsHelper.getInstance();
     return {
       host: host.host.trim(),
       port: host.port > 0 ? host.port : 22,
@@ -36,8 +40,8 @@ export class NativeSshTransport implements ITerminalTransport {
       authType: host.authType,
       password: host.password,
       privateKey: host.privateKey,
-      knownHostsPath: PrefsHelper.getInstance().getKnownHostsPath(),
-      strictHostKey: false
+      knownHostsPath: prefs.getKnownHostsPath(),
+      strictHostKey: prefs.getStrictHostKeySync()
     };
   }
 
@@ -54,6 +58,14 @@ export class NativeSshTransport implements ITerminalTransport {
     }
   }
 
+  static listKnownHosts(): NativeKnownHostEntry[] {
+    const path: string = PrefsHelper.getInstance().getKnownHostsPath();
+    if (path === '') {
+      return [];
+    }
+    return sshNative.listKnownHosts(path);
+  }
+
   static removeKnownHost(host: string, port: number): boolean {
     const path: string = PrefsHelper.getInstance().getKnownHostsPath();
     if (path === '') {
@@ -68,6 +80,45 @@ export class NativeSshTransport implements ITerminalTransport {
       return false;
     }
     return sshNative.clearKnownHosts(path);
+  }
+
+  static generateEd25519Keypair(comment: string = 'opspocket', passphrase: string = ''): NativeKeypairResult {
+    try {
+      return sshNative.generateEd25519Keypair(comment, passphrase);
+    } catch (err) {
+      return {
+        ok: false,
+        privateKeyPem: '',
+        publicKeyOpenSsh: '',
+        fingerprint: '',
+        error: formatErrorMessage(err, '生成 Ed25519 密钥对失败')
+      };
+    }
+  }
+
+  openSftpSession(host: HostItem): boolean {
+    this.closeSftpSession();
+    const sid: number = sshNative.openSftpSession(NativeSshTransport.buildConfig(host));
+    if (sid > 0) {
+      this.sftpSessionId = sid;
+      return true;
+    }
+    return false;
+  }
+
+  closeSftpSession(): void {
+    const prevSftpId: number = this.sftpSessionId;
+    this.sftpSessionId = -1;
+    if (prevSftpId > 0) {
+      sshNative.closeSftpSession(prevSftpId);
+    }
+  }
+
+  cancelSftpTransfer(): boolean {
+    if (this.sftpSessionId <= 0) {
+      return false;
+    }
+    return sshNative.cancelSftpTransfer(this.sftpSessionId);
   }
 
   async connect(host: HostItem, callbacks: TransportCallbacks): Promise<void> {
@@ -119,6 +170,7 @@ export class NativeSshTransport implements ITerminalTransport {
     if (prevId > 0) {
       sshNative.closeShell(prevId);
     }
+    this.closeSftpSession();
   }
 
   async sendCommand(cmd: string): Promise<void> {
@@ -162,8 +214,26 @@ export class NativeSshTransport implements ITerminalTransport {
 
   async listDir(host: HostItem, path: string): Promise<RemoteFileItem[]> {
     const target: string = path.trim() === '' ? '/' : path.trim();
+    if (this.sftpSessionId > 0) {
+      const res: NativeSftpListResult = await sshNative.sftpSessionListDir(this.sftpSessionId, target);
+      return NativeSshTransport.mapSftpEntries(res.entries);
+    }
     const rawList: NativeSftpEntry[] = await sshNative.sftpListDir(NativeSshTransport.buildConfig(host), target);
     return NativeSshTransport.mapSftpEntries(rawList);
+  }
+
+  async listDirWithPathSession(host: HostItem, path: string): Promise<SftpListWithPathResult> {
+    const target: string = path.trim() === '' ? '~' : path.trim();
+    if (this.sftpSessionId <= 0) {
+      this.openSftpSession(host);
+    }
+    const rawRes: NativeSftpListResult = this.sftpSessionId > 0
+      ? await sshNative.sftpSessionListDir(this.sftpSessionId, target)
+      : await sshNative.sftpListDirResolved(NativeSshTransport.buildConfig(host), target);
+    return {
+      resolvedPath: rawRes.resolvedPath !== '' ? rawRes.resolvedPath : '/',
+      entries: NativeSshTransport.mapSftpEntries(rawRes.entries)
+    };
   }
 
   static async listDirWithPath(host: HostItem, path: string): Promise<SftpListWithPathResult> {
@@ -194,7 +264,9 @@ export class NativeSshTransport implements ITerminalTransport {
 
   async readFile(host: HostItem, path: string): Promise<SftpReadResult> {
     try {
-      const content: string = await sshNative.sftpReadFile(NativeSshTransport.buildConfig(host), path);
+      const content: string = this.sftpSessionId > 0
+        ? await sshNative.sftpSessionReadFile(this.sftpSessionId, path)
+        : await sshNative.sftpReadFile(NativeSshTransport.buildConfig(host), path);
       return { ok: true, content: content, error: '' };
     } catch (err) {
       return { ok: false, content: '', error: formatErrorMessage(err, 'SFTP 读取失败') };
@@ -203,7 +275,11 @@ export class NativeSshTransport implements ITerminalTransport {
 
   async writeFile(host: HostItem, path: string, content: string): Promise<SftpActionResult> {
     try {
-      await sshNative.sftpWriteFile(NativeSshTransport.buildConfig(host), path, content);
+      if (this.sftpSessionId > 0) {
+        await sshNative.sftpSessionWriteFile(this.sftpSessionId, path, content);
+      } else {
+        await sshNative.sftpWriteFile(NativeSshTransport.buildConfig(host), path, content);
+      }
       return { ok: true, error: '' };
     } catch (err) {
       return { ok: false, error: formatErrorMessage(err, 'SFTP 写入失败') };
@@ -212,7 +288,11 @@ export class NativeSshTransport implements ITerminalTransport {
 
   async makeDir(host: HostItem, path: string): Promise<SftpActionResult> {
     try {
-      await sshNative.sftpMkdir(NativeSshTransport.buildConfig(host), path);
+      if (this.sftpSessionId > 0) {
+        await sshNative.sftpSessionMkdir(this.sftpSessionId, path);
+      } else {
+        await sshNative.sftpMkdir(NativeSshTransport.buildConfig(host), path);
+      }
       return { ok: true, error: '' };
     } catch (err) {
       return { ok: false, error: formatErrorMessage(err, 'SFTP 新建目录失败') };
@@ -221,7 +301,11 @@ export class NativeSshTransport implements ITerminalTransport {
 
   async renamePath(host: HostItem, oldPath: string, newPath: string): Promise<SftpActionResult> {
     try {
-      await sshNative.sftpRename(NativeSshTransport.buildConfig(host), oldPath, newPath);
+      if (this.sftpSessionId > 0) {
+        await sshNative.sftpSessionRename(this.sftpSessionId, oldPath, newPath);
+      } else {
+        await sshNative.sftpRename(NativeSshTransport.buildConfig(host), oldPath, newPath);
+      }
       return { ok: true, error: '' };
     } catch (err) {
       return { ok: false, error: formatErrorMessage(err, 'SFTP 重命名失败') };
@@ -230,7 +314,11 @@ export class NativeSshTransport implements ITerminalTransport {
 
   async chmodPath(host: HostItem, path: string, octalMode: string): Promise<SftpActionResult> {
     try {
-      await sshNative.sftpChmod(NativeSshTransport.buildConfig(host), path, octalMode);
+      if (this.sftpSessionId > 0) {
+        await sshNative.sftpSessionChmod(this.sftpSessionId, path, octalMode);
+      } else {
+        await sshNative.sftpChmod(NativeSshTransport.buildConfig(host), path, octalMode);
+      }
       return { ok: true, error: '' };
     } catch (err) {
       return { ok: false, error: formatErrorMessage(err, 'SFTP 修改权限失败') };
@@ -239,10 +327,53 @@ export class NativeSshTransport implements ITerminalTransport {
 
   async deletePath(host: HostItem, path: string): Promise<SftpActionResult> {
     try {
-      await sshNative.sftpDelete(NativeSshTransport.buildConfig(host), path);
+      if (this.sftpSessionId > 0) {
+        await sshNative.sftpSessionDelete(this.sftpSessionId, path);
+      } else {
+        await sshNative.sftpDelete(NativeSshTransport.buildConfig(host), path);
+      }
       return { ok: true, error: '' };
     } catch (err) {
       return { ok: false, error: formatErrorMessage(err, 'SFTP 删除失败') };
+    }
+  }
+
+  async downloadToFdSession(
+    host: HostItem,
+    remotePath: string,
+    localFd: number,
+    onProgress?: (transferred: number, total: number) => void
+  ): Promise<SftpTransferResult> {
+    try {
+      if (this.sftpSessionId <= 0) {
+        this.openSftpSession(host);
+      }
+      const bytes: number = this.sftpSessionId > 0
+        ? await sshNative.sftpSessionDownload(this.sftpSessionId, remotePath, localFd, onProgress)
+        : await sshNative.sftpDownloadToFd(NativeSshTransport.buildConfig(host), remotePath, localFd);
+      return { ok: true, bytes: bytes, error: '' };
+    } catch (err) {
+      return { ok: false, bytes: 0, error: formatErrorMessage(err, 'SFTP 下载失败') };
+    }
+  }
+
+  async uploadFromFdSession(
+    host: HostItem,
+    localFd: number,
+    remotePath: string,
+    totalBytes: number,
+    onProgress?: (transferred: number, total: number) => void
+  ): Promise<SftpTransferResult> {
+    try {
+      if (this.sftpSessionId <= 0) {
+        this.openSftpSession(host);
+      }
+      const bytes: number = this.sftpSessionId > 0
+        ? await sshNative.sftpSessionUpload(this.sftpSessionId, localFd, remotePath, totalBytes, onProgress)
+        : await sshNative.sftpUploadFromFd(NativeSshTransport.buildConfig(host), localFd, remotePath);
+      return { ok: true, bytes: bytes, error: '' };
+    } catch (err) {
+      return { ok: false, bytes: 0, error: formatErrorMessage(err, 'SFTP 上传失败') };
     }
   }
 

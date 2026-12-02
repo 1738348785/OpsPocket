@@ -7,6 +7,7 @@ import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { HostItem, createDefaultHost } from '../../model/HostModel';
 import { MockShellTransport } from '../../services/MockShellTransport';
+import { TERMINAL_SESSIONS_TICK_KEY, TerminalSessionManager, TerminalSessionSummary } from '../../services/TerminalSessionManager';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
 import { HostEditDialog } from '../../components/dialogs/HostEditDialog';
 
@@ -14,9 +15,11 @@ import { HostEditDialog } from '../../components/dialogs/HostEditDialog';
 export struct HostListTab {
   @StorageProp('currentBreakpoint') currentBreakpoint: string = 'sm';
   @StorageProp('darkMode') isDark: boolean = false;
+  @StorageProp(TERMINAL_SESSIONS_TICK_KEY) @Watch('onSessionsTickChanged') sessionsTick: number = 0;
   @Prop @Watch('onTickChanged') refreshTick: number = 0;
 
   @State hosts: HostItem[] = [];
+  @State activeSessions: TerminalSessionSummary[] = [];
   @State selectedGroup: string = '全部';
   @State isLoading: boolean = true;
   @State isRefreshing: boolean = false;
@@ -32,11 +35,31 @@ export struct HostListTab {
   private dialogController: CustomDialogController | null = null;
 
   aboutToAppear(): void {
+    this.syncActiveSessions();
     this.loadInitial(false);
   }
 
   onTickChanged(): void {
+    this.syncActiveSessions();
     this.loadInitial(true);
+  }
+
+  onSessionsTickChanged(): void {
+    this.syncActiveSessions();
+  }
+
+  private syncActiveSessions(): void {
+    this.activeSessions = TerminalSessionManager.getInstance().listSummaries();
+  }
+
+  private isHostSessionActive(item: HostItem): boolean {
+    const key: string = TerminalSessionManager.buildSessionKey(item);
+    for (let i = 0; i < this.activeSessions.length; i++) {
+      if (this.activeSessions[i].sessionKey === key && this.activeSessions[i].isConnected) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private palette(): ThemePalette {
@@ -149,6 +172,7 @@ export struct HostListTab {
       .height('100%')
       .width(72)
       .onClick(async () => {
+        await TerminalSessionManager.getInstance().closeSession(TerminalSessionManager.buildSessionKey(item));
         await HostDao.deleteById(item.id);
         showToast(`已删除 ${item.name}`);
         await this.loadInitial();
@@ -235,6 +259,41 @@ export struct HostListTab {
       .align(Alignment.Start)
       .width('100%')
 
+      if (this.activeSessions.length > 0) {
+        Row({ space: 8 }) {
+          Text('●')
+            .fontSize(10)
+            .fontColor(AppColors.SUCCESS)
+          Text(`后台保活 ${this.activeSessions.length} 个终端会话`)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.palette().textPrimary)
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Button('回到终端')
+            .height(26)
+            .fontSize(11)
+            .padding({ left: 10, right: 10 })
+            .backgroundColor(AppColors.BG_TERMINAL)
+            .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+            .onClick(() => {
+              const first: TerminalSessionSummary = this.activeSessions[0];
+              const routeParams: TerminalRouteParams = {
+                hostId: first.hostId,
+                hostMode: first.hostMode
+              };
+              router.pushUrl({
+                url: Routes.TERMINAL,
+                params: routeParams
+              });
+            })
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+        .backgroundColor(this.palette().successBg)
+      }
+
       if (this.isLoading && !this.isRefreshing) {
         LoadingStateView({ message: '正在加载主机资产...' })
       } else if (this.hasError) {
@@ -283,6 +342,16 @@ export struct HostListTab {
                           .layoutWeight(1)
                           .maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                        if (this.isHostSessionActive(item)) {
+                          Text('● 在线')
+                            .fontSize(10)
+                            .fontWeight(FontWeight.Bold)
+                            .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+                            .borderRadius(10)
+                            .backgroundColor(this.palette().successBg)
+                            .fontColor(AppColors.SUCCESS)
+                        }
 
                         Text(item.isPinned ? '已置顶' : '置顶')
                           .fontSize(11)
@@ -431,7 +500,7 @@ export struct HostListTab {
                     .alignItems(HorizontalAlign.Start)
                   }
                   .swipeAction({ end: this.SwipeDeleteButton(item) })
-                }, (item: HostItem) => `${item.id}_${item.updatedAt}_${item.isPinned}_${item.authType}`)
+                }, (item: HostItem) => `${item.id}_${item.updatedAt}_${item.isPinned}_${item.authType}_${this.isHostSessionActive(item) ? 1 : 0}`)
               }
               .width('100%')
               .layoutWeight(1)

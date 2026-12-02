@@ -8,6 +8,7 @@ export class PrefsHelper {
   private static instance: PrefsHelper | null = null;
   private pref: preferences.Preferences | null = null;
   private filesDir: string = '';
+  private strictHostKeyCache: boolean = false;
 
   private constructor() {}
 
@@ -60,6 +61,7 @@ export class PrefsHelper {
       await this.setString('profile_name', 'OpsPocket');
       await this.setString('profile_role', 'HarmonyOS / Linux 全栈运维');
       await this.setBoolean('ssh_native_default_migrated', true);
+      await this.setBoolean('ssh_strict_host_key', false);
       await this.setBoolean('prefs_seeded', true);
     } else {
       const nativeMigrated: boolean = await this.getBoolean('ssh_native_default_migrated', false);
@@ -76,6 +78,7 @@ export class PrefsHelper {
         await this.setBoolean('terminal_font_v2_migrated', true);
       }
     }
+    this.strictHostKeyCache = await this.getBoolean('ssh_strict_host_key', false);
   }
 
   private async getString(key: string, defVal: string): Promise<string> {
@@ -173,6 +176,21 @@ export class PrefsHelper {
 
   async setSimulateLoadError(enabled: boolean): Promise<void> {
     await this.setBoolean('simulate_load_error', enabled);
+  }
+
+  getStrictHostKeySync(): boolean {
+    return this.strictHostKeyCache;
+  }
+
+  async getStrictHostKey(): Promise<boolean> {
+    const val: boolean = await this.getBoolean('ssh_strict_host_key', false);
+    this.strictHostKeyCache = val;
+    return val;
+  }
+
+  async setStrictHostKey(enabled: boolean): Promise<void> {
+    this.strictHostKeyCache = enabled;
+    await this.setBoolean('ssh_strict_host_key', enabled);
   }
 
   async getLocalTerminalSeeded(): Promise<boolean> {

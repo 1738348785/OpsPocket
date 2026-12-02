@@ -5,6 +5,7 @@ import { PrefsHelper } from '../database/PrefsHelper';
 import { RdbHelper } from '../database/RdbHelper';
 import { BREAKPOINT_KEY } from '../common/BreakpointSystem';
 import { THEME_KEY } from '../common/ThemeManager';
+import { TERMINAL_SESSIONS_TICK_KEY, TerminalSessionManager } from '../services/TerminalSessionManager';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'OpsPocket';
@@ -16,12 +17,14 @@ export default class EntryAbility extends UIAbility {
 
   onDestroy(): void {
     hilog.info(DOMAIN, TAG, 'EntryAbility onDestroy');
+    TerminalSessionManager.getInstance().closeAllSessions();
   }
 
   async onWindowStageCreate(windowStage: window.WindowStage): Promise<void> {
     hilog.info(DOMAIN, TAG, 'EntryAbility onWindowStageCreate');
     AppStorage.setOrCreate<string>(BREAKPOINT_KEY, 'sm');
     AppStorage.setOrCreate<boolean>(THEME_KEY, false);
+    AppStorage.setOrCreate<number>(TERMINAL_SESSIONS_TICK_KEY, 0);
     try {
       await PrefsHelper.getInstance().init(this.context);
       await RdbHelper.getInstance().init(this.context);

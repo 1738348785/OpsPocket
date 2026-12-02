@@ -1,9 +1,10 @@
+import { fileIo, picker } from '@kit.CoreFileKit';
 import { AppColors } from '../../common/Constants';
 import { ThemePalette, getPalette } from '../../common/ThemeManager';
 import { AuthType, HostItem, HostMode, createDefaultHost } from '../../model/HostModel';
 import { NativeSshTransport } from '../../services/NativeSshTransport';
-import { NativeProbeResult } from 'libopspocket_ssh.so';
-import { showToast } from '../../common/Utils';
+import { NativeKeypairResult, NativeProbeResult } from 'libopspocket_ssh.so';
+import { copyToClipboard, formatErrorMessage, showToast } from '../../common/Utils';
 
 @CustomDialog
 export struct HostEditDialog {
@@ -26,6 +27,75 @@ export struct HostEditDialog {
   @State isTestingSsh: boolean = false;
   @State testResultMsg: string = '';
   @State testResultOk: boolean = false;
+  @State generatedPubKey: string = '';
+  @State generatedFingerprint: string = '';
+
+  private async importPrivateKeyFromFile(): Promise<void> {
+    let opened: fileIo.File | null = null;
+    try {
+      const hostCtx: Context | undefined = this.getUIContext().getHostContext();
+      const docPicker: picker.DocumentViewPicker = hostCtx !== undefined
+        ? new picker.DocumentViewPicker(hostCtx)
+        : new picker.DocumentViewPicker();
+      const uris: string[] = await docPicker.select({ maxSelectNumber: 1 });
+      if (uris.length === 0) {
+        return;
+      }
+      opened = fileIo.openSync(uris[0], fileIo.OpenMode.READ_ONLY);
+      const st: fileIo.Stat = fileIo.statSync(opened.fd);
+      if (st.size <= 0 || st.size > 64 * 1024) {
+        showToast('私钥文件为空或超过 64KB 限制');
+        return;
+      }
+      const buf: ArrayBuffer = new ArrayBuffer(st.size);
+      const n: number = fileIo.readSync(opened.fd, buf);
+      if (n <= 0) {
+        showToast('读取私钥文件失败');
+        return;
+      }
+      const bytes: Uint8Array = new Uint8Array(buf, 0, n);
+      let text: string = '';
+      for (let i = 0; i < bytes.length; i++) {
+        if (bytes[i] === 0x00) {
+          showToast('所选文件包含二进制字节，不是有效的 PEM / OpenSSH 私钥');
+          return;
+        }
+        text += String.fromCharCode(bytes[i]);
+      }
+      const cleaned: string = text.trim();
+      if (!cleaned.includes('PRIVATE KEY')) {
+        showToast('文件内容缺少 PRIVATE KEY 头，请确认所选为私钥而非公钥');
+        return;
+      }
+      this.draftPrivateKey = cleaned;
+      this.generatedPubKey = '';
+      this.generatedFingerprint = '';
+      showToast('已导入私钥内容');
+    } catch (err) {
+      showToast(`导入私钥失败：${formatErrorMessage(err, '无法读取所选文件')}`);
+    } finally {
+      if (opened !== null) {
+        try {
+          fileIo.closeSync(opened);
+        } catch (_closeErr) {
+          // Ignore close error
+        }
+      }
+    }
+  }
+
+  private generateEd25519Key(): void {
+    const label: string = this.draftName.trim() !== '' ? this.draftName.trim().replace(/\s+/g, '_') : 'opspocket';
+    const res: NativeKeypairResult = NativeSshTransport.generateEd25519Keypair(`opspocket-${label}`, this.draftPass);
+    if (!res.ok) {
+      showToast(res.error !== '' ? res.error : '生成 Ed25519 密钥对失败');
+      return;
+    }
+    this.draftPrivateKey = res.privateKeyPem.trim();
+    this.generatedPubKey = res.publicKeyOpenSsh;
+    this.generatedFingerprint = res.fingerprint;
+    copyToClipboard(res.publicKeyOpenSsh, '已生成 Ed25519 密钥对并复制公钥，请粘贴至服务器 authorized_keys');
+  }
 
   aboutToAppear(): void {
     this.draftName = this.initialHost.name;
@@ -187,7 +257,29 @@ export struct HostEditDialog {
           }
 
           if (this.draftAuthType === 'key') {
-            TextArea({ placeholder: '粘贴 Ed25519 / RSA / ECDSA 私钥（OPENSSH 或 PEM 格式，支持加密私钥短语）', text: this.draftPrivateKey })
+            Row({ space: 8 }) {
+              Button('导入私钥文件')
+                .layoutWeight(1)
+                .height(30)
+                .fontSize(11)
+                .backgroundColor(this.palette().bgInput)
+                .fontColor(this.palette().textPrimary)
+                .onClick(() => {
+                  this.importPrivateKeyFromFile();
+                })
+              Button('生成 Ed25519 密钥')
+                .layoutWeight(1)
+                .height(30)
+                .fontSize(11)
+                .backgroundColor(this.palette().primaryLight)
+                .fontColor(this.palette().primary)
+                .onClick(() => {
+                  this.generateEd25519Key();
+                })
+            }
+            .width('100%')
+
+            TextArea({ placeholder: '粘贴或导入 Ed25519 / RSA / ECDSA 私钥（OPENSSH 或 PEM 格式）', text: this.draftPrivateKey })
               .height(92)
               .fontSize(11)
               .fontFamily('monospace')
@@ -197,7 +289,44 @@ export struct HostEditDialog {
               .onChange((val: string) => {
                 this.draftPrivateKey = val;
               })
-            TextInput({ placeholder: '私钥密码短语 Passphrase（无加密可留空）', text: this.draftPass })
+
+            if (this.generatedPubKey !== '') {
+              Column({ space: 6 }) {
+                Row({ space: 6 }) {
+                  Text(`已生成 Ed25519 公钥 · ${this.generatedFingerprint}`)
+                    .fontSize(10)
+                    .fontFamily('monospace')
+                    .fontColor(AppColors.SUCCESS)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Button('复制公钥')
+                    .height(24)
+                    .fontSize(10)
+                    .padding({ left: 8, right: 8 })
+                    .backgroundColor(this.palette().primary)
+                    .fontColor(Color.White)
+                    .onClick(() => {
+                      copyToClipboard(this.generatedPubKey, '已复制 OpenSSH 公钥');
+                    })
+                }
+                .width('100%')
+
+                Text(this.generatedPubKey)
+                  .width('100%')
+                  .fontSize(10)
+                  .fontFamily('monospace')
+                  .fontColor(this.palette().textSecondary)
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .width('100%')
+              .padding(8)
+              .backgroundColor(this.palette().successBg)
+              .borderRadius(8)
+            }
+
+            TextInput({ placeholder: '私钥密码短语 Passphrase（无加密可留空；生成密钥时亦可作为加密口令）', text: this.draftPass })
               .height(38)
               .type(InputType.Password)
               .fontColor(this.palette().textPrimary)

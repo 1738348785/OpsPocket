@@ -36,6 +36,22 @@ export interface NativeProbeResult {
   message: string;
 }
 
+export interface NativeKnownHostEntry {
+  target: string;
+  host: string;
+  port: number;
+  keyType: string;
+  fingerprint: string;
+}
+
+export interface NativeKeypairResult {
+  ok: boolean;
+  privateKeyPem: string;
+  publicKeyOpenSsh: string;
+  fingerprint: string;
+  error: string;
+}
+
 export const openShell: (
   config: NativeHostConfig,
   cols: number,
@@ -59,6 +75,32 @@ export const sftpChmod: (config: NativeHostConfig, filePath: string, octalMode: 
 export const sftpDelete: (config: NativeHostConfig, targetPath: string) => Promise<void>;
 export const sftpDownloadToFd: (config: NativeHostConfig, remotePath: string, localFd: number) => Promise<number>;
 export const sftpUploadFromFd: (config: NativeHostConfig, localFd: number, remotePath: string) => Promise<number>;
+
+export const openSftpSession: (config: NativeHostConfig) => number;
+export const closeSftpSession: (sessionId: number) => void;
+export const cancelSftpTransfer: (sessionId: number) => boolean;
+export const sftpSessionListDir: (sessionId: number, dirPath: string) => Promise<NativeSftpListResult>;
+export const sftpSessionReadFile: (sessionId: number, filePath: string) => Promise<string>;
+export const sftpSessionWriteFile: (sessionId: number, filePath: string, content: string) => Promise<void>;
+export const sftpSessionMkdir: (sessionId: number, dirPath: string) => Promise<void>;
+export const sftpSessionRename: (sessionId: number, oldPath: string, newPath: string) => Promise<void>;
+export const sftpSessionChmod: (sessionId: number, filePath: string, octalMode: string) => Promise<void>;
+export const sftpSessionDelete: (sessionId: number, targetPath: string) => Promise<void>;
+export const sftpSessionDownload: (
+  sessionId: number,
+  remotePath: string,
+  localFd: number,
+  onProgress?: (transferred: number, total: number) => void
+) => Promise<number>;
+export const sftpSessionUpload: (
+  sessionId: number,
+  localFd: number,
+  remotePath: string,
+  totalBytes?: number,
+  onProgress?: (transferred: number, total: number) => void
+) => Promise<number>;
+
+export const generateEd25519Keypair: (comment?: string, passphrase?: string) => NativeKeypairResult;
 
 export interface LocalSysInfoResult {
   ok: boolean;
@@ -134,6 +176,7 @@ export interface LocalCertInfo {
   sanList: string[];
 }
 
+export const listKnownHosts: (knownHostsPath: string) => NativeKnownHostEntry[];
 export const removeKnownHost: (knownHostsPath: string, host: string, port: number) => boolean;
 export const clearKnownHosts: (knownHostsPath: string) => boolean;
 

@@ -4,7 +4,9 @@
 
 #include <libssh2.h>
 #include <libssh2_sftp.h>
+#include <openssl/bio.h>
 #include <openssl/evp.h>
+#include <openssl/pem.h>
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -1411,6 +1413,108 @@ static napi_value NapiCloseShell(napi_env env, napi_callback_info info) {
     return undef;
 }
 
+struct ProgressPayload {
+    int64_t transferred = 0;
+    int64_t total = 0;
+};
+
+static void callTsfnProgress(napi_env env, napi_value jsCb, void* context, void* data) {
+    (void)context;
+    std::unique_ptr<ProgressPayload> payload(static_cast<ProgressPayload*>(data));
+    if (env == nullptr || jsCb == nullptr || payload == nullptr) {
+        return;
+    }
+    napi_value undefined = nullptr;
+    napi_get_undefined(env, &undefined);
+    napi_value vTransferred = nullptr;
+    napi_value vTotal = nullptr;
+    if (napi_create_int64(env, payload->transferred, &vTransferred) == napi_ok &&
+        napi_create_int64(env, payload->total, &vTotal) == napi_ok) {
+        napi_value argv[2] = { vTransferred, vTotal };
+        napi_call_function(env, undefined, jsCb, 2, argv, nullptr);
+    }
+}
+
+static void emitTransferProgress(napi_threadsafe_function tsfn, int64_t transferred, int64_t total) {
+    if (tsfn == nullptr) {
+        return;
+    }
+    auto* payload = new ProgressPayload{ transferred, total };
+    if (napi_call_threadsafe_function(tsfn, payload, napi_tsfn_nonblocking) != napi_ok) {
+        delete payload;
+    }
+}
+
+struct SftpSessionContext {
+    int64_t id = 0;
+    SshConfig config;
+    std::mutex opMutex;
+    ConnectedSsh conn;
+    LIBSSH2_SFTP* sftp = nullptr;
+    std::atomic<bool> closed { false };
+    std::atomic<bool> cancelTransfer { false };
+
+    ~SftpSessionContext() {
+        dropConnectionLocked();
+    }
+
+    void dropConnectionLocked() {
+        if (sftp != nullptr) {
+            if (conn.session != nullptr) {
+                libssh2_session_set_timeout(conn.session, 2000);
+            }
+            libssh2_sftp_shutdown(sftp);
+            sftp = nullptr;
+        }
+        conn.closeAll();
+    }
+
+    bool ensureConnectedLocked(std::string& outError) {
+        if (closed.load()) {
+            outError = "SFTP 会话已关闭";
+            return false;
+        }
+        if (sftp != nullptr && conn.session != nullptr && conn.sockFd >= 0) {
+            struct pollfd pfd {};
+            pfd.fd = conn.sockFd;
+            pfd.events = POLLIN;
+            int pr = poll(&pfd, 1, 0);
+            if (pr >= 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0) {
+                return true;
+            }
+            dropConnectionLocked();
+        }
+        if (!openAndAuthenticateSsh(config, -1, &closed, conn, outError)) {
+            return false;
+        }
+        sftp = libssh2_sftp_init(conn.session);
+        if (sftp == nullptr) {
+            outError = describeSshSessionError(conn.session, "初始化 SFTP 子系统失败");
+            conn.closeAll();
+            return false;
+        }
+        return true;
+    }
+};
+
+std::mutex g_sftpSessionsMutex;
+std::unordered_map<int64_t, std::shared_ptr<SftpSessionContext>> g_sftpSessions;
+int64_t g_nextSftpSessionId = 1;
+
+static bool isSshTransportDropError(LIBSSH2_SESSION* session) {
+    if (session == nullptr) {
+        return true;
+    }
+    int err = libssh2_session_last_errno(session);
+    return err == LIBSSH2_ERROR_SOCKET_NONE ||
+           err == LIBSSH2_ERROR_SOCKET_SEND ||
+           err == LIBSSH2_ERROR_SOCKET_RECV ||
+           err == LIBSSH2_ERROR_SOCKET_TIMEOUT ||
+           err == LIBSSH2_ERROR_SOCKET_DISCONNECT ||
+           err == LIBSSH2_ERROR_CHANNEL_CLOSED ||
+           err == LIBSSH2_ERROR_CHANNEL_EOF_SENT;
+}
+
 enum class SftpOpKind {
     PROBE,
     LIST_DIR,
@@ -1427,57 +1531,34 @@ enum class SftpOpKind {
 
 struct AsyncOpWork {
     SftpOpKind op = SftpOpKind::PROBE;
+    std::shared_ptr<SftpSessionContext> sftpCtx;
     SshConfig config;
     std::string path;
     std::string arg2;
     int localFd = -1;
+    int64_t expectedTotalBytes = 0;
     int64_t bytesTransferred = 0;
     bool ok = false;
     std::string error;
     std::string textResult;
     ProbeOutcome probeResult;
     std::vector<SshEntry> entries;
+    napi_threadsafe_function tsfnProgress = nullptr;
     napi_deferred deferred = nullptr;
     napi_async_work work = nullptr;
 };
 
-static void executeAsyncSshWork(napi_env env, void* data) {
-    (void)env;
-    auto* job = static_cast<AsyncOpWork*>(data);
-    ConnectedSsh conn;
-    auto start = std::chrono::steady_clock::now();
-    std::string err;
-
-    if (!openAndAuthenticateSsh(job->config, -1, nullptr, conn, err)) {
-        auto rtt = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - start).count();
-        job->ok = false;
-        job->error = err;
-        if (job->op == SftpOpKind::PROBE) {
-            job->probeResult = { false, rtt, "", err };
-        }
-        return;
-    }
-
-    if (job->op == SftpOpKind::PROBE) {
-        auto rtt = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - start).count();
-        job->ok = true;
-        job->probeResult = {
-            true,
-            rtt,
-            conn.fingerprint,
-            "SSH 连接与认证成功 (" + conn.fingerprint + ")"
-        };
-        return;
-    }
-
-    LIBSSH2_SFTP* sftp = libssh2_sftp_init(conn.session);
-    if (sftp == nullptr) {
-        job->ok = false;
-        job->error = describeSshSessionError(conn.session, "初始化 SFTP 子系统失败");
-        return;
-    }
+static void runSftpOperation(
+    ConnectedSsh& conn,
+    LIBSSH2_SFTP* sftp,
+    AsyncOpWork* job,
+    const std::atomic<bool>* cancelFlag,
+    const std::atomic<bool>* closedFlag
+) {
+    auto isCancelled = [cancelFlag, closedFlag]() -> bool {
+        return (cancelFlag != nullptr && cancelFlag->load()) ||
+               (closedFlag != nullptr && closedFlag->load());
+    };
 
     if (job->op == SftpOpKind::LIST_DIR || job->op == SftpOpKind::LIST_DIR_RESOLVED) {
         std::string dirPath = trimLine(job->path);
@@ -1668,10 +1749,23 @@ static void executeAsyncSshWork(napi_env env, void* data) {
                 job->ok = false;
                 job->error = describeSshSessionError(conn.session, "打开远程文件失败: " + job->path);
             } else {
+                int64_t totalExpected = job->expectedTotalBytes;
+                LIBSSH2_SFTP_ATTRIBUTES fattrs {};
+                if (libssh2_sftp_fstat(fh, &fattrs) == 0 && (fattrs.flags & LIBSSH2_SFTP_ATTR_SIZE) != 0) {
+                    totalExpected = static_cast<int64_t>(fattrs.filesize);
+                }
+                emitTransferProgress(job->tsfnProgress, 0, totalExpected);
+
                 char buf[32768];
                 bool transferOk = true;
                 int64_t total = 0;
+                auto lastEmit = std::chrono::steady_clock::now();
                 while (true) {
+                    if (isCancelled()) {
+                        transferOk = false;
+                        job->error = "下载已取消";
+                        break;
+                    }
                     ssize_t n = libssh2_sftp_read(fh, buf, sizeof(buf));
                     if (n > 0) {
                         ssize_t off = 0;
@@ -1691,6 +1785,11 @@ static void executeAsyncSshWork(napi_env env, void* data) {
                             break;
                         }
                         total += n;
+                        auto now = std::chrono::steady_clock::now();
+                        if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastEmit).count() >= 100) {
+                            lastEmit = now;
+                            emitTransferProgress(job->tsfnProgress, total, totalExpected);
+                        }
                     } else if (n == 0) {
                         break;
                     } else {
@@ -1700,6 +1799,9 @@ static void executeAsyncSshWork(napi_env env, void* data) {
                     }
                 }
                 libssh2_sftp_close(fh);
+                if (transferOk) {
+                    emitTransferProgress(job->tsfnProgress, total, totalExpected > 0 ? totalExpected : total);
+                }
                 job->ok = transferOk;
                 job->bytesTransferred = total;
             }
@@ -1719,14 +1821,27 @@ static void executeAsyncSshWork(napi_env env, void* data) {
                 job->ok = false;
                 job->error = describeSshSessionError(conn.session, "创建远程文件失败: " + job->path);
             } else {
+                int64_t totalExpected = job->expectedTotalBytes;
+                emitTransferProgress(job->tsfnProgress, 0, totalExpected);
                 char buf[32768];
                 bool transferOk = true;
                 int64_t total = 0;
+                auto lastEmit = std::chrono::steady_clock::now();
                 while (true) {
+                    if (isCancelled()) {
+                        transferOk = false;
+                        job->error = "上传已取消";
+                        break;
+                    }
                     ssize_t n = read(job->localFd, buf, sizeof(buf));
                     if (n > 0) {
                         ssize_t off = 0;
                         while (off < n) {
+                            if (isCancelled()) {
+                                transferOk = false;
+                                job->error = "上传已取消";
+                                break;
+                            }
                             ssize_t w = libssh2_sftp_write(fh, buf + off, static_cast<size_t>(n - off));
                             if (w <= 0) {
                                 transferOk = false;
@@ -1739,6 +1854,11 @@ static void executeAsyncSshWork(napi_env env, void* data) {
                             break;
                         }
                         total += n;
+                        auto now = std::chrono::steady_clock::now();
+                        if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastEmit).count() >= 100) {
+                            lastEmit = now;
+                            emitTransferProgress(job->tsfnProgress, total, totalExpected);
+                        }
                     } else if (n == 0) {
                         break;
                     } else if (errno == EINTR) {
@@ -1750,18 +1870,105 @@ static void executeAsyncSshWork(napi_env env, void* data) {
                     }
                 }
                 libssh2_sftp_close(fh);
+                if (transferOk) {
+                    emitTransferProgress(job->tsfnProgress, total, totalExpected > 0 ? totalExpected : total);
+                }
                 job->ok = transferOk;
                 job->bytesTransferred = total;
             }
         }
     }
+}
 
+static void executeAsyncSshWork(napi_env env, void* data) {
+    (void)env;
+    auto* job = static_cast<AsyncOpWork*>(data);
+
+    // Persistent SFTP session path (reuses live SSH2/SFTP connection + auto-reconnect once on idle drop)
+    if (job->sftpCtx != nullptr) {
+        auto ctx = job->sftpCtx;
+        std::lock_guard<std::mutex> lk(ctx->opMutex);
+        if (job->op == SftpOpKind::DOWNLOAD_TO_FD || job->op == SftpOpKind::UPLOAD_FROM_FD) {
+            ctx->cancelTransfer.store(false);
+        }
+        std::string connErr;
+        if (!ctx->ensureConnectedLocked(connErr)) {
+            job->ok = false;
+            job->error = connErr;
+            return;
+        }
+        runSftpOperation(ctx->conn, ctx->sftp, job, &ctx->cancelTransfer, &ctx->closed);
+        bool canRetry = !job->ok && !ctx->closed.load() && !ctx->cancelTransfer.load() &&
+                        isSshTransportDropError(ctx->conn.session) &&
+                        ((job->op != SftpOpKind::DOWNLOAD_TO_FD && job->op != SftpOpKind::UPLOAD_FROM_FD) ||
+                         job->bytesTransferred == 0);
+        if (canRetry) {
+            ctx->dropConnectionLocked();
+            job->entries.clear();
+            job->textResult.clear();
+            job->error.clear();
+            job->bytesTransferred = 0;
+            if (ctx->ensureConnectedLocked(connErr)) {
+                runSftpOperation(ctx->conn, ctx->sftp, job, &ctx->cancelTransfer, &ctx->closed);
+            } else {
+                job->ok = false;
+                job->error = connErr;
+            }
+        }
+        if (!job->ok && isSshTransportDropError(ctx->conn.session)) {
+            ctx->dropConnectionLocked();
+        }
+        return;
+    }
+
+    // Stateless one-shot path (probeSsh & legacy one-shot sftp* calls)
+    ConnectedSsh conn;
+    auto start = std::chrono::steady_clock::now();
+    std::string err;
+
+    if (!openAndAuthenticateSsh(job->config, -1, nullptr, conn, err)) {
+        auto rtt = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        job->ok = false;
+        job->error = err;
+        if (job->op == SftpOpKind::PROBE) {
+            job->probeResult = { false, rtt, "", err };
+        }
+        return;
+    }
+
+    if (job->op == SftpOpKind::PROBE) {
+        auto rtt = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start).count();
+        job->ok = true;
+        job->probeResult = {
+            true,
+            rtt,
+            conn.fingerprint,
+            "SSH 连接与认证成功 (" + conn.fingerprint + ")"
+        };
+        return;
+    }
+
+    LIBSSH2_SFTP* sftp = libssh2_sftp_init(conn.session);
+    if (sftp == nullptr) {
+        job->ok = false;
+        job->error = describeSshSessionError(conn.session, "初始化 SFTP 子系统失败");
+        return;
+    }
+
+    runSftpOperation(conn, sftp, job, nullptr, nullptr);
     libssh2_sftp_shutdown(sftp);
 }
 
 static void completeAsyncSshWork(napi_env env, napi_status status, void* data) {
     (void)status;
     std::unique_ptr<AsyncOpWork> job(static_cast<AsyncOpWork*>(data));
+
+    if (job->tsfnProgress != nullptr) {
+        napi_release_threadsafe_function(job->tsfnProgress, napi_tsfn_release);
+        job->tsfnProgress = nullptr;
+    }
 
     if (job->op == SftpOpKind::PROBE) {
         napi_value obj = nullptr;
@@ -1932,6 +2139,417 @@ static napi_value NapiSftpUploadFromFd(napi_env env, napi_callback_info info) {
     return enqueueAsyncWork(env, info, SftpOpKind::UPLOAD_FROM_FD, 3);
 }
 
+static napi_value NapiOpenSftpSession(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = { nullptr };
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    napi_value invalidRet = nullptr;
+    napi_create_int64(env, -1, &invalidRet);
+    if (argc < 1) {
+        return invalidRet;
+    }
+
+    auto ctx = std::make_shared<SftpSessionContext>();
+    if (!parseSshConfig(env, args[0], ctx->config)) {
+        return invalidRet;
+    }
+
+    int64_t sid = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_sftpSessionsMutex);
+        sid = g_nextSftpSessionId++;
+        ctx->id = sid;
+        g_sftpSessions[sid] = ctx;
+    }
+    napi_value retVal = nullptr;
+    napi_create_int64(env, sid, &retVal);
+    return retVal;
+}
+
+static napi_value NapiCloseSftpSession(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = { nullptr };
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc >= 1) {
+        int64_t sid = 0;
+        napi_get_value_int64(env, args[0], &sid);
+        std::shared_ptr<SftpSessionContext> ctx;
+        {
+            std::lock_guard<std::mutex> lk(g_sftpSessionsMutex);
+            auto it = g_sftpSessions.find(sid);
+            if (it != g_sftpSessions.end()) {
+                ctx = it->second;
+                g_sftpSessions.erase(it);
+            }
+        }
+        if (ctx != nullptr) {
+            ctx->closed.store(true);
+            ctx->cancelTransfer.store(true);
+            std::thread([ctx]() {
+                std::lock_guard<std::mutex> opLk(ctx->opMutex);
+                ctx->dropConnectionLocked();
+            }).detach();
+        }
+    }
+    napi_value undef = nullptr;
+    napi_get_undefined(env, &undef);
+    return undef;
+}
+
+static napi_value NapiCancelSftpTransfer(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = { nullptr };
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    bool cancelled = false;
+    if (argc >= 1) {
+        int64_t sid = 0;
+        napi_get_value_int64(env, args[0], &sid);
+        std::shared_ptr<SftpSessionContext> ctx;
+        {
+            std::lock_guard<std::mutex> lk(g_sftpSessionsMutex);
+            auto it = g_sftpSessions.find(sid);
+            if (it != g_sftpSessions.end()) {
+                ctx = it->second;
+            }
+        }
+        if (ctx != nullptr) {
+            ctx->cancelTransfer.store(true);
+            cancelled = true;
+        }
+    }
+    napi_value out = nullptr;
+    napi_get_boolean(env, cancelled, &out);
+    return out;
+}
+
+static napi_value enqueueSftpSessionWork(napi_env env, napi_callback_info info, SftpOpKind op, size_t minArgs) {
+    size_t argc = 5;
+    napi_value args[5] = { nullptr };
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    napi_deferred deferred = nullptr;
+    napi_value promise = nullptr;
+    napi_create_promise(env, &deferred, &promise);
+
+    if (argc < minArgs) {
+        napi_value msg = nullptr, errObj = nullptr;
+        napi_create_string_utf8(env, "参数数量不足", NAPI_AUTO_LENGTH, &msg);
+        napi_create_error(env, nullptr, msg, &errObj);
+        napi_reject_deferred(env, deferred, errObj);
+        return promise;
+    }
+
+    int64_t sid = 0;
+    napi_get_value_int64(env, args[0], &sid);
+    std::shared_ptr<SftpSessionContext> ctx;
+    {
+        std::lock_guard<std::mutex> lk(g_sftpSessionsMutex);
+        auto it = g_sftpSessions.find(sid);
+        if (it != g_sftpSessions.end()) {
+            ctx = it->second;
+        }
+    }
+    if (ctx == nullptr || ctx->closed.load()) {
+        napi_value msg = nullptr, errObj = nullptr;
+        napi_create_string_utf8(env, "SFTP 会话不存在或已关闭", NAPI_AUTO_LENGTH, &msg);
+        napi_create_error(env, nullptr, msg, &errObj);
+        napi_reject_deferred(env, deferred, errObj);
+        return promise;
+    }
+
+    auto* job = new AsyncOpWork();
+    job->op = op;
+    job->sftpCtx = ctx;
+    job->deferred = deferred;
+
+    napi_value progressCb = nullptr;
+    if (op == SftpOpKind::DOWNLOAD_TO_FD && argc >= 3) {
+        job->path = getNapiDirectString(env, args[1]);
+        int64_t fdVal = -1;
+        napi_get_value_int64(env, args[2], &fdVal);
+        job->localFd = static_cast<int>(fdVal);
+        if (argc >= 4) {
+            progressCb = args[3];
+        }
+    } else if (op == SftpOpKind::UPLOAD_FROM_FD && argc >= 3) {
+        int64_t fdVal = -1;
+        napi_get_value_int64(env, args[1], &fdVal);
+        job->localFd = static_cast<int>(fdVal);
+        job->path = getNapiDirectString(env, args[2]);
+        if (argc >= 4 && args[3] != nullptr) {
+            napi_valuetype t = napi_undefined;
+            if (napi_typeof(env, args[3], &t) == napi_ok && t == napi_number) {
+                napi_get_value_int64(env, args[3], &job->expectedTotalBytes);
+            }
+        }
+        if (argc >= 5) {
+            progressCb = args[4];
+        }
+    } else {
+        if (minArgs >= 2) {
+            job->path = getNapiDirectString(env, args[1]);
+        }
+        if (minArgs >= 3) {
+            job->arg2 = getNapiDirectString(env, args[2]);
+        }
+    }
+
+    bool requiresPath = (op == SftpOpKind::READ_FILE || op == SftpOpKind::WRITE_FILE ||
+                         op == SftpOpKind::MKDIR || op == SftpOpKind::RENAME ||
+                         op == SftpOpKind::CHMOD || op == SftpOpKind::DELETE_PATH ||
+                         op == SftpOpKind::DOWNLOAD_TO_FD || op == SftpOpKind::UPLOAD_FROM_FD);
+    if (requiresPath && trimLine(job->path).empty()) {
+        delete job;
+        napi_value msg = nullptr, errObj = nullptr;
+        napi_create_string_utf8(env, "远程目标路径不能为空", NAPI_AUTO_LENGTH, &msg);
+        napi_create_error(env, nullptr, msg, &errObj);
+        napi_reject_deferred(env, deferred, errObj);
+        return promise;
+    }
+
+    if (progressCb != nullptr) {
+        napi_valuetype cbType = napi_undefined;
+        if (napi_typeof(env, progressCb, &cbType) == napi_ok && cbType == napi_function) {
+            napi_value cbName = nullptr;
+            napi_create_string_utf8(env, "OpsPocketSftpProgress", NAPI_AUTO_LENGTH, &cbName);
+            if (napi_create_threadsafe_function(env, progressCb, nullptr, cbName, 0, 1, nullptr, nullptr, nullptr,
+                    callTsfnProgress, &job->tsfnProgress) != napi_ok) {
+                job->tsfnProgress = nullptr;
+            }
+        }
+    }
+
+    napi_value resourceName = nullptr;
+    napi_create_string_utf8(env, "OpsPocketSftpSessionOp", NAPI_AUTO_LENGTH, &resourceName);
+    if (napi_create_async_work(env, nullptr, resourceName, executeAsyncSshWork, completeAsyncSshWork,
+            job, &job->work) != napi_ok ||
+        napi_queue_async_work(env, job->work) != napi_ok) {
+        if (job->tsfnProgress != nullptr) {
+            napi_release_threadsafe_function(job->tsfnProgress, napi_tsfn_release);
+        }
+        if (job->work != nullptr) {
+            napi_delete_async_work(env, job->work);
+        }
+        delete job;
+        napi_value msg = nullptr, errObj = nullptr;
+        napi_create_string_utf8(env, "调度后台 SFTP 会话任务失败", NAPI_AUTO_LENGTH, &msg);
+        napi_create_error(env, nullptr, msg, &errObj);
+        napi_reject_deferred(env, deferred, errObj);
+    }
+
+    return promise;
+}
+
+static napi_value NapiSftpSessionListDir(napi_env env, napi_callback_info info) {
+    return enqueueSftpSessionWork(env, info, SftpOpKind::LIST_DIR_RESOLVED, 2);
+}
+static napi_value NapiSftpSessionReadFile(napi_env env, napi_callback_info info) {
+    return enqueueSftpSessionWork(env, info, SftpOpKind::READ_FILE, 2);
+}
+static napi_value NapiSftpSessionWriteFile(napi_env env, napi_callback_info info) {
+    return enqueueSftpSessionWork(env, info, SftpOpKind::WRITE_FILE, 3);
+}
+static napi_value NapiSftpSessionMkdir(napi_env env, napi_callback_info info) {
+    return enqueueSftpSessionWork(env, info, SftpOpKind::MKDIR, 2);
+}
+static napi_value NapiSftpSessionRename(napi_env env, napi_callback_info info) {
+    return enqueueSftpSessionWork(env, info, SftpOpKind::RENAME, 3);
+}
+static napi_value NapiSftpSessionChmod(napi_env env, napi_callback_info info) {
+    return enqueueSftpSessionWork(env, info, SftpOpKind::CHMOD, 3);
+}
+static napi_value NapiSftpSessionDelete(napi_env env, napi_callback_info info) {
+    return enqueueSftpSessionWork(env, info, SftpOpKind::DELETE_PATH, 2);
+}
+static napi_value NapiSftpSessionDownload(napi_env env, napi_callback_info info) {
+    return enqueueSftpSessionWork(env, info, SftpOpKind::DOWNLOAD_TO_FD, 3);
+}
+static napi_value NapiSftpSessionUpload(napi_env env, napi_callback_info info) {
+    return enqueueSftpSessionWork(env, info, SftpOpKind::UPLOAD_FROM_FD, 3);
+}
+
+static napi_value NapiListKnownHosts(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = { nullptr };
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    napi_value arr = nullptr;
+    napi_create_array(env, &arr);
+    if (argc < 1) {
+        return arr;
+    }
+    std::string path = getNapiDirectString(env, args[0]);
+    if (path.empty()) {
+        return arr;
+    }
+
+    std::lock_guard<std::mutex> lock(g_knownHostsMutex);
+    std::ifstream in(path);
+    if (!in.is_open()) {
+        return arr;
+    }
+    uint32_t idx = 0;
+    std::string line;
+    while (std::getline(in, line)) {
+        std::string clean = trimLine(line);
+        if (clean.empty() || clean[0] == '#') {
+            continue;
+        }
+        std::istringstream iss(clean);
+        std::string fTarget, fType, fFp;
+        if (!(iss >> fTarget >> fType >> fFp)) {
+            continue;
+        }
+        std::string host = fTarget;
+        int64_t port = 22;
+        if (!fTarget.empty() && fTarget[0] == '[') {
+            size_t closePos = fTarget.rfind("]:");
+            if (closePos != std::string::npos && closePos > 1) {
+                host = fTarget.substr(1, closePos - 1);
+                std::string portStr = fTarget.substr(closePos + 2);
+                char* endPtr = nullptr;
+                long parsed = strtol(portStr.c_str(), &endPtr, 10);
+                if (endPtr != portStr.c_str() && *endPtr == '\0' && parsed >= 1 && parsed <= 65535) {
+                    port = static_cast<int64_t>(parsed);
+                }
+            }
+        }
+        napi_value item = nullptr;
+        napi_create_object(env, &item);
+        napi_value vTarget = nullptr, vHost = nullptr, vPort = nullptr, vType = nullptr, vFp = nullptr;
+        napi_create_string_utf8(env, fTarget.c_str(), fTarget.size(), &vTarget);
+        napi_create_string_utf8(env, host.c_str(), host.size(), &vHost);
+        napi_create_int64(env, port, &vPort);
+        napi_create_string_utf8(env, fType.c_str(), fType.size(), &vType);
+        napi_create_string_utf8(env, fFp.c_str(), fFp.size(), &vFp);
+        napi_set_named_property(env, item, "target", vTarget);
+        napi_set_named_property(env, item, "host", vHost);
+        napi_set_named_property(env, item, "port", vPort);
+        napi_set_named_property(env, item, "keyType", vType);
+        napi_set_named_property(env, item, "fingerprint", vFp);
+        napi_set_element(env, arr, idx++, item);
+    }
+    return arr;
+}
+
+static napi_value NapiGenerateEd25519Keypair(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = { nullptr };
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    std::string comment = (argc >= 1 && args[0] != nullptr) ? trimLine(getNapiDirectString(env, args[0])) : "opspocket";
+    if (comment.empty()) {
+        comment = "opspocket";
+    }
+    std::string passphrase = (argc >= 2 && args[1] != nullptr) ? getNapiDirectString(env, args[1]) : "";
+
+    napi_value resObj = nullptr;
+    napi_create_object(env, &resObj);
+    auto setResult = [&](bool ok, const std::string& priv, const std::string& pub,
+                         const std::string& fp, const std::string& err) -> napi_value {
+        napi_value vOk = nullptr, vPriv = nullptr, vPub = nullptr, vFp = nullptr, vErr = nullptr;
+        napi_get_boolean(env, ok, &vOk);
+        napi_create_string_utf8(env, priv.c_str(), priv.size(), &vPriv);
+        napi_create_string_utf8(env, pub.c_str(), pub.size(), &vPub);
+        napi_create_string_utf8(env, fp.c_str(), fp.size(), &vFp);
+        napi_create_string_utf8(env, err.c_str(), err.size(), &vErr);
+        napi_set_named_property(env, resObj, "ok", vOk);
+        napi_set_named_property(env, resObj, "privateKeyPem", vPriv);
+        napi_set_named_property(env, resObj, "publicKeyOpenSsh", vPub);
+        napi_set_named_property(env, resObj, "fingerprint", vFp);
+        napi_set_named_property(env, resObj, "error", vErr);
+        return resObj;
+    };
+
+    EVP_PKEY_CTX* pctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr);
+    if (pctx == nullptr) {
+        secureZeroString(passphrase);
+        return setResult(false, "", "", "", "初始化 OpenSSL Ed25519 上下文失败");
+    }
+    EVP_PKEY* pkey = nullptr;
+    if (EVP_PKEY_keygen_init(pctx) <= 0 || EVP_PKEY_keygen(pctx, &pkey) <= 0 || pkey == nullptr) {
+        EVP_PKEY_CTX_free(pctx);
+        secureZeroString(passphrase);
+        return setResult(false, "", "", "", "生成 Ed25519 密钥对失败");
+    }
+    EVP_PKEY_CTX_free(pctx);
+
+    unsigned char pubRaw[32] = {0};
+    size_t pubLen = sizeof(pubRaw);
+    if (EVP_PKEY_get_raw_public_key(pkey, pubRaw, &pubLen) != 1 || pubLen != 32) {
+        EVP_PKEY_free(pkey);
+        secureZeroString(passphrase);
+        return setResult(false, "", "", "", "导出 Ed25519 公钥字节失败");
+    }
+
+    // Build OpenSSH ssh-ed25519 wire blob: u32(11) + "ssh-ed25519" + u32(32) + pubRaw[32]
+    std::string wire;
+    wire.reserve(51);
+    const char typeTag[11] = { 's','s','h','-','e','d','2','5','5','1','9' };
+    auto appendU32 = [&wire](uint32_t v) {
+        wire.push_back(static_cast<char>((v >> 24) & 0xFF));
+        wire.push_back(static_cast<char>((v >> 16) & 0xFF));
+        wire.push_back(static_cast<char>((v >> 8) & 0xFF));
+        wire.push_back(static_cast<char>(v & 0xFF));
+    };
+    appendU32(11);
+    wire.append(typeTag, 11);
+    appendU32(32);
+    wire.append(reinterpret_cast<const char*>(pubRaw), 32);
+
+    unsigned char b64Buf[128] = {0};
+    int b64Len = EVP_EncodeBlock(b64Buf, reinterpret_cast<const unsigned char*>(wire.data()), static_cast<int>(wire.size()));
+    std::string pubOpenSsh = (b64Len > 0)
+        ? ("ssh-ed25519 " + std::string(reinterpret_cast<const char*>(b64Buf), static_cast<size_t>(b64Len)) + " " + comment)
+        : "";
+    std::string fingerprint = computeSha256Fingerprint(wire.data(), wire.size());
+
+    BIO* bio = BIO_new(BIO_s_mem());
+    if (bio == nullptr) {
+        EVP_PKEY_free(pkey);
+        secureZeroString(passphrase);
+        return setResult(false, "", "", "", "创建内存 BIO 失败");
+    }
+    int writeRc = 0;
+    if (passphrase.empty()) {
+        writeRc = PEM_write_bio_PrivateKey(bio, pkey, nullptr, nullptr, 0, nullptr, nullptr);
+    } else {
+        writeRc = PEM_write_bio_PrivateKey(
+            bio,
+            pkey,
+            EVP_aes_256_cbc(),
+            const_cast<unsigned char*>(reinterpret_cast<const unsigned char*>(passphrase.data())),
+            static_cast<int>(passphrase.size()),
+            nullptr,
+            nullptr
+        );
+    }
+    EVP_PKEY_free(pkey);
+    secureZeroString(passphrase);
+
+    if (writeRc != 1) {
+        BIO_free(bio);
+        return setResult(false, "", "", "", "编码 PKCS#8 PEM 私钥失败");
+    }
+
+    BUF_MEM* bptr = nullptr;
+    BIO_get_mem_ptr(bio, &bptr);
+    std::string privPem;
+    if (bptr != nullptr && bptr->data != nullptr && bptr->length > 0) {
+        privPem.assign(bptr->data, bptr->length);
+    }
+    BIO_free(bio);
+
+    if (privPem.empty() || pubOpenSsh.empty()) {
+        secureZeroString(privPem);
+        return setResult(false, "", "", "", "生成的密钥内容为空");
+    }
+    napi_value out = setResult(true, privPem, pubOpenSsh, fingerprint, "");
+    secureZeroString(privPem);
+    return out;
+}
+
 static napi_value NapiRemoveKnownHost(napi_env env, napi_callback_info info) {
     size_t argc = 3;
     napi_value args[3] = { nullptr };
@@ -1985,8 +2603,22 @@ static napi_value Init(napi_env env, napi_value exports) {
         { "sftpDelete", nullptr, NapiSftpDelete, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpDownloadToFd", nullptr, NapiSftpDownloadToFd, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpUploadFromFd", nullptr, NapiSftpUploadFromFd, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "openSftpSession", nullptr, NapiOpenSftpSession, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "closeSftpSession", nullptr, NapiCloseSftpSession, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "cancelSftpTransfer", nullptr, NapiCancelSftpTransfer, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpSessionListDir", nullptr, NapiSftpSessionListDir, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpSessionReadFile", nullptr, NapiSftpSessionReadFile, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpSessionWriteFile", nullptr, NapiSftpSessionWriteFile, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpSessionMkdir", nullptr, NapiSftpSessionMkdir, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpSessionRename", nullptr, NapiSftpSessionRename, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpSessionChmod", nullptr, NapiSftpSessionChmod, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpSessionDelete", nullptr, NapiSftpSessionDelete, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpSessionDownload", nullptr, NapiSftpSessionDownload, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpSessionUpload", nullptr, NapiSftpSessionUpload, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "listKnownHosts", nullptr, NapiListKnownHosts, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "removeKnownHost", nullptr, NapiRemoveKnownHost, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "clearKnownHosts", nullptr, NapiClearKnownHosts, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "generateEd25519Keypair", nullptr, NapiGenerateEd25519Keypair, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "localSysInfo", nullptr, opspocket_local::NapiLocalSysInfo, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "localNetworkInterfaces", nullptr, opspocket_local::NapiLocalNetworkInterfaces, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "localDnsResolve", nullptr, opspocket_local::NapiLocalDnsResolve, nullptr, nullptr, nullptr, napi_default, nullptr },

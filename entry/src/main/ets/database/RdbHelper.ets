@@ -1,6 +1,7 @@
 import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { MockShellTransport } from '../services/MockShellTransport';
+import { TerminalSessionManager } from '../services/TerminalSessionManager';
 import { PrefsHelper } from './PrefsHelper';
 
 const STORE_CONFIG: relationalStore.StoreConfig = {
@@ -222,6 +223,7 @@ export class RdbHelper {
 
   async resetToSeedData(): Promise<void> {
     const store: relationalStore.RdbStore = this.getStore();
+    TerminalSessionManager.getInstance().closeAllSessions();
     MockShellTransport.clearSandboxes();
     await store.executeSql('DELETE FROM host_item');
     await store.executeSql('DELETE FROM snippet_bug_item');

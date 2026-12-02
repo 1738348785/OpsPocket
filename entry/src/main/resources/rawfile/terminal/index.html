@@ -218,6 +218,9 @@
         clear: function () {
           term.clear();
         },
+        reset: function () {
+          term.reset();
+        },
         setFontSize: function (size, showHud) {
           if (typeof size === 'number' && size >= 9 && size <= 18) {
             applyFontSize(size, Boolean(showHud), false);

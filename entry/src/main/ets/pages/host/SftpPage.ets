@@ -12,7 +12,6 @@ import { ITerminalTransport } from '../../services/ITerminalTransport';
 import { LocalShellTransport } from '../../services/LocalShellTransport';
 import { MockShellTransport } from '../../services/MockShellTransport';
 import { NativeSshTransport, SftpListWithPathResult, SftpTransferResult } from '../../services/NativeSshTransport';
-import { SshTransportFactory } from '../../services/SshTransportFactory';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
 import { ConfirmActionDialog } from '../../components/dialogs/CommonDialogs';
 import {
@@ -47,8 +46,12 @@ struct SftpPage {
   @State isNativeMode: boolean = false;
   @State transportDesc: string = '沙箱虚拟文件系统（与终端联动）';
   @State transferStatus: string = '';
+  @State transferPercent: number = 0;
+  @State transferDetail: string = '';
+  @State canCancelTransfer: boolean = false;
 
   private transport: ITerminalTransport = new MockShellTransport();
+  private nativeTransport: NativeSshTransport | null = null;
   private fileEditDialog: CustomDialogController | null = null;
   private mkdirDialog: CustomDialogController | null = null;
   private newFileDialog: CustomDialogController | null = null;
@@ -117,18 +120,29 @@ struct SftpPage {
       this.isNativeMode = false;
       this.transportDesc = 'Local 应用沙箱真实目录 (~/local_home)';
     } else if (this.host.mode === 'ssh' && sshLive) {
-      this.transport = await SshTransportFactory.createLiveSshTransport();
+      const nt: NativeSshTransport = new NativeSshTransport();
+      nt.openSftpSession(this.host);
+      this.nativeTransport = nt;
+      this.transport = nt;
       this.currentPath = '~';
       this.isNativeMode = true;
-      this.transportDesc = 'SFTP 远程目录';
+      this.transportDesc = 'SFTP 远程目录（长连接复用）';
     } else {
       this.transport = new MockShellTransport();
+      this.nativeTransport = null;
       this.currentPath = '/var/log';
       this.isNativeMode = false;
       this.transportDesc = '沙箱虚拟文件系统（与终端联动）';
     }
     this.recomputeBreadcrumbs();
     await this.loadDirectory();
+  }
+
+  aboutToDisappear(): void {
+    if (this.nativeTransport !== null) {
+      this.nativeTransport.closeSftpSession();
+      this.nativeTransport = null;
+    }
   }
 
   private canBinaryTransfer(): boolean {
@@ -146,7 +160,12 @@ struct SftpPage {
         this.errorMsg = '模拟 SFTP 目录读取失败，请点击重试或关闭模拟开关。';
         return;
       }
-      if (this.isNativeMode) {
+      if (this.isNativeMode && this.nativeTransport !== null) {
+        const res: SftpListWithPathResult = await this.nativeTransport.listDirWithPathSession(this.host, this.currentPath);
+        this.currentPath = res.resolvedPath;
+        this.files = res.entries;
+        this.recomputeBreadcrumbs();
+      } else if (this.isNativeMode) {
         const res: SftpListWithPathResult = await NativeSshTransport.listDirWithPath(this.host, this.currentPath);
         this.currentPath = res.resolvedPath;
         this.files = res.entries;
@@ -377,15 +396,35 @@ struct SftpPage {
       const uri: string = uris[0];
       const fileName: string = this.extractFileName(uri);
       const remoteTarget: string = this.currentPath === '/' ? `/${fileName}` : `${this.currentPath}/${fileName}`;
-      this.transferStatus = `正在导入 ${fileName} -> ${remoteTarget}...`;
+      this.transferStatus = `正在${this.host.mode === 'local' ? '导入' : '上传'} ${fileName}...`;
+      this.transferPercent = 0;
+      this.transferDetail = '';
+      this.canCancelTransfer = this.isNativeMode && this.nativeTransport !== null;
       opened = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      let localSize: number = 0;
+      try {
+        localSize = fileIo.statSync(opened.fd).size;
+      } catch (_stErr) {
+        localSize = 0;
+      }
       if (this.host.mode === 'local') {
         const localTransport: LocalShellTransport = this.transport as LocalShellTransport;
         const bytes: number = localTransport.importFromFd(opened.fd, remoteTarget);
         showToast(`导入成功：${fileName} (${formatBytes(bytes)})`);
         await this.loadDirectory();
       } else {
-        const res: SftpTransferResult = await NativeSshTransport.uploadFromFd(this.host, opened.fd, remoteTarget);
+        const startMs: number = Date.now();
+        const res: SftpTransferResult = this.nativeTransport !== null
+          ? await this.nativeTransport.uploadFromFdSession(
+              this.host,
+              opened.fd,
+              remoteTarget,
+              localSize,
+              (transferred: number, total: number) => {
+                this.updateTransferProgress(transferred, total, startMs);
+              }
+            )
+          : await NativeSshTransport.uploadFromFd(this.host, opened.fd, remoteTarget);
         if (res.ok) {
           showToast(`上传成功：${fileName} (${formatBytes(res.bytes)})`);
           await this.loadDirectory();
@@ -404,6 +443,22 @@ struct SftpPage {
         }
       }
       this.transferStatus = '';
+      this.transferPercent = 0;
+      this.transferDetail = '';
+      this.canCancelTransfer = false;
+    }
+  }
+
+  private updateTransferProgress(transferred: number, total: number, startMs: number): void {
+    const elapsedSec: number = Math.max(0.05, (Date.now() - startMs) / 1000);
+    const speedBps: number = Math.round(transferred / elapsedSec);
+    if (total > 0) {
+      const pct: number = Math.max(0, Math.min(100, Math.round((transferred * 100) / total)));
+      this.transferPercent = pct;
+      this.transferDetail = `${pct}% · ${formatBytes(transferred)} / ${formatBytes(total)} · ${formatBytes(speedBps)}/s`;
+    } else {
+      this.transferPercent = 0;
+      this.transferDetail = `${formatBytes(transferred)} · ${formatBytes(speedBps)}/s`;
     }
   }
 
@@ -423,14 +478,27 @@ struct SftpPage {
         return;
       }
       const saveUri: string = uris[0];
-      this.transferStatus = `正在导出 ${item.name} (${formatBytes(item.size)})...`;
+      this.transferStatus = `正在${this.host.mode === 'local' ? '导出' : '下载'} ${item.name} (${formatBytes(item.size)})...`;
+      this.transferPercent = 0;
+      this.transferDetail = '';
+      this.canCancelTransfer = this.isNativeMode && this.nativeTransport !== null;
       opened = fileIo.openSync(saveUri, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
       if (this.host.mode === 'local') {
         const localTransport: LocalShellTransport = this.transport as LocalShellTransport;
         const bytes: number = localTransport.exportToFd(item.path, opened.fd);
         showToast(`导出完成：${item.name} (${formatBytes(bytes)})`);
       } else {
-        const res: SftpTransferResult = await NativeSshTransport.downloadToFd(this.host, item.path, opened.fd);
+        const startMs: number = Date.now();
+        const res: SftpTransferResult = this.nativeTransport !== null
+          ? await this.nativeTransport.downloadToFdSession(
+              this.host,
+              item.path,
+              opened.fd,
+              (transferred: number, total: number) => {
+                this.updateTransferProgress(transferred, total > 0 ? total : item.size, startMs);
+              }
+            )
+          : await NativeSshTransport.downloadToFd(this.host, item.path, opened.fd);
         if (res.ok) {
           showToast(`下载完成：${item.name} (${formatBytes(res.bytes)})`);
         } else {
@@ -448,6 +516,9 @@ struct SftpPage {
         }
       }
       this.transferStatus = '';
+      this.transferPercent = 0;
+      this.transferDetail = '';
+      this.canCancelTransfer = false;
     }
   }
 
@@ -568,17 +639,44 @@ struct SftpPage {
       .backgroundColor(this.palette().bgCard)
 
       if (this.transferStatus !== '') {
-        Row({ space: 8 }) {
-          LoadingProgress().width(16).height(16).color(this.palette().primary)
-          Text(this.transferStatus)
-            .fontSize(12)
-            .fontColor(this.palette().primary)
-            .layoutWeight(1)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Column({ space: 6 }) {
+          Row({ space: 8 }) {
+            LoadingProgress().width(16).height(16).color(this.palette().primary)
+            Text(this.transferStatus)
+              .fontSize(12)
+              .fontColor(this.palette().primary)
+              .layoutWeight(1)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.canCancelTransfer) {
+              Button('取消')
+                .height(24)
+                .fontSize(11)
+                .padding({ left: 8, right: 8 })
+                .backgroundColor(this.palette().dangerBg)
+                .fontColor(AppColors.DANGER)
+                .onClick(() => {
+                  this.nativeTransport?.cancelSftpTransfer();
+                  this.transferStatus = '正在取消传输...';
+                })
+            }
+          }
+          .width('100%')
+
+          if (this.transferDetail !== '') {
+            Progress({ value: this.transferPercent, total: 100, type: ProgressType.Linear })
+              .width('100%')
+              .height(4)
+              .color(this.palette().primary)
+            Text(this.transferDetail)
+              .fontSize(11)
+              .fontFamily('monospace')
+              .fontColor(this.palette().textSecondary)
+              .width('100%')
+          }
         }
         .width('100%')
-        .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+        .padding({ left: 14, right: 14, top: 8, bottom: 8 })
         .backgroundColor(this.palette().primaryLight)
       }
 

@@ -21,7 +21,14 @@ import {
   parseLocalDateTimeMs,
   toBase64
 } from '../main/ets/common/CalcUtils';
-import { formatBytes, formatErrorMessage, isDangerousCommand, padTwo } from '../main/ets/common/Utils';
+import {
+  convertStickyCtrlInput,
+  formatBytes,
+  formatErrorMessage,
+  isDangerousCommand,
+  padTwo,
+  trimReplayBuffer
+} from '../main/ets/common/Utils';
 import {
   buildRenderedChatMessages,
   extractHostPortFromText,
@@ -287,6 +294,20 @@ export default function localUnitTest() {
       expect(withLastSandbox[0].id).assertEqual(2);
       expect(withLastSandbox[1].id).assertEqual(3);
       expect(withLastSandbox[2].id).assertEqual(1);
+    });
+
+    it('stickyCtrlAndReplayBufferHelpersWorkCorrectly', 0, () => {
+      expect(convertStickyCtrlInput('c')).assertEqual('\x03');
+      expect(convertStickyCtrlInput('A')).assertEqual('\x01');
+      expect(convertStickyCtrlInput('z')).assertEqual('\x1a');
+      expect(convertStickyCtrlInput('[')).assertEqual('\x1b');
+      expect(convertStickyCtrlInput('ab')).assertNull();
+      expect(convertStickyCtrlInput('1')).assertNull();
+
+      expect(trimReplayBuffer('short', 100)).assertEqual('short');
+      const longBuf: string = 'line1\nline2\nline3\nline4';
+      const trimmed: string = trimReplayBuffer(longBuf, 14);
+      expect(trimmed).assertEqual('line3\nline4');
     });
   });
 }

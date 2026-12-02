@@ -29,6 +29,61 @@ export function copyToClipboard(text: string, tip: string = '已复制到剪贴�
   }
 }
 
+export async function readFromClipboard(): Promise<string> {
+  try {
+    const systemBoard: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+    const data: pasteboard.PasteData = await systemBoard.getData();
+    const text: string = data.getPrimaryText();
+    return typeof text === 'string' ? text : '';
+  } catch (_err) {
+    return '';
+  }
+}
+
+export function convertStickyCtrlInput(rawData: string): string | null {
+  if (rawData.length !== 1) {
+    return null;
+  }
+  const code: number = rawData.charCodeAt(0);
+  if (code >= 97 && code <= 122) {
+    return String.fromCharCode(code - 96);
+  }
+  if (code >= 65 && code <= 90) {
+    return String.fromCharCode(code - 64);
+  }
+  if (rawData === '[') {
+    return '\x1b';
+  }
+  if (rawData === '\\') {
+    return '\x1c';
+  }
+  if (rawData === ']') {
+    return '\x1d';
+  }
+  if (rawData === '^') {
+    return '\x1e';
+  }
+  if (rawData === '_') {
+    return '\x1f';
+  }
+  if (rawData === '@' || rawData === ' ') {
+    return '\x00';
+  }
+  return null;
+}
+
+export function trimReplayBuffer(buf: string, maxChars: number = 160 * 1024): string {
+  if (buf.length <= maxChars) {
+    return buf;
+  }
+  const tail: string = buf.slice(buf.length - maxChars);
+  const nlIdx: number = tail.indexOf('\n');
+  if (nlIdx >= 0 && nlIdx < 512) {
+    return tail.slice(nlIdx + 1);
+  }
+  return tail;
+}
+
 export function formatTimestamp(ms: number): string {
   const d: Date = new Date(ms);
   const year: number = d.getFullYear();
