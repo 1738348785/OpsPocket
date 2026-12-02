@@ -196,6 +196,8 @@ export default function localUnitTest() {
 
       const ports: number[] = parsePortSpec('22,80-82,22,443');
       expect(ports.join(',')).assertEqual('22,80,81,82,443');
+      expect(parsePortSpec('8000-8050', 5).join(',')).assertEqual('8000,8001,8002,8003,8004');
+      expect(parsePortSpec('top', 4).length).assertEqual(4);
       expect(getPortServiceLabel(22)).assertEqual('SSH');
       expect(getPortServiceLabel(443)).assertEqual('HTTPS');
       expect(getPortServiceLabel(55555)).assertEqual('TCP');

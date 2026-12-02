@@ -364,10 +364,11 @@ export function normalizeSandboxPath(cwd: string, rawTarget: string): string {
   return stack.length === 0 ? '/' : `/${stack.join('/')}`;
 }
 
-export function parsePortSpec(rawSpec: string): number[] {
+export function parsePortSpec(rawSpec: string, maxPorts: number = 128): number[] {
+  const limit: number = !isNaN(maxPorts) && maxPorts > 0 ? Math.floor(maxPorts) : 128;
   const clean: string = rawSpec.trim().toLowerCase();
   if (clean === '' || clean === 'top') {
-    return TOP_SCAN_PORTS.slice();
+    return TOP_SCAN_PORTS.slice(0, limit);
   }
   const seen: Set<number> = new Set<number>();
   const out: number[] = [];
@@ -388,7 +389,7 @@ export function parsePortSpec(rawSpec: string): number[] {
       }
       const lo: number = Math.max(1, Math.min(startNum, endNum));
       const hi: number = Math.min(65535, Math.max(startNum, endNum));
-      for (let p = lo; p <= hi && out.length < 128; p++) {
+      for (let p = lo; p <= hi && out.length < limit; p++) {
         if (!seen.has(p)) {
           seen.add(p);
           out.push(p);
@@ -396,7 +397,7 @@ export function parsePortSpec(rawSpec: string): number[] {
       }
     } else if (/^\d+$/.test(token)) {
       const p: number = parseInt(token, 10);
-      if (p >= 1 && p <= 65535 && !seen.has(p) && out.length < 128) {
+      if (p >= 1 && p <= 65535 && !seen.has(p) && out.length < limit) {
         seen.add(p);
         out.push(p);
       }
