@@ -24,6 +24,11 @@ export interface NativeSftpEntry {
   modifiedAt: number;
 }
 
+export interface NativeSftpListResult {
+  resolvedPath: string;
+  entries: NativeSftpEntry[];
+}
+
 export interface NativeProbeResult {
   ok: boolean;
   latencyMs: number;
@@ -45,6 +50,7 @@ export const closeShell: (sessionId: number) => void;
 export const probeSsh: (config: NativeHostConfig) => Promise<NativeProbeResult>;
 
 export const sftpListDir: (config: NativeHostConfig, dirPath: string) => Promise<NativeSftpEntry[]>;
+export const sftpListDirResolved: (config: NativeHostConfig, dirPath: string) => Promise<NativeSftpListResult>;
 export const sftpReadFile: (config: NativeHostConfig, filePath: string) => Promise<string>;
 export const sftpWriteFile: (config: NativeHostConfig, filePath: string, content: string) => Promise<void>;
 export const sftpMkdir: (config: NativeHostConfig, dirPath: string) => Promise<void>;

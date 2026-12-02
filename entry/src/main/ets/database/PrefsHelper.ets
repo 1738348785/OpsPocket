@@ -183,6 +183,16 @@ export class PrefsHelper {
     await this.setBoolean('local_terminal_seeded', seeded);
   }
 
+  async getLastTerminalHostId(): Promise<number> {
+    return await this.getNumber('last_terminal_host_id', 0);
+  }
+
+  async setLastTerminalHostId(hostId: number): Promise<void> {
+    if (hostId > 0) {
+      await this.setNumber('last_terminal_host_id', hostId);
+    }
+  }
+
   async getTerminalHistory(hostKey: string): Promise<string[]> {
     const raw: string = await this.getString(`term_hist_${hostKey}`, '[]');
     try {

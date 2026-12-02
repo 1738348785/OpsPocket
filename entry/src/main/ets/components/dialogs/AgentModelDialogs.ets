@@ -277,6 +277,7 @@ export struct ModelProfileDialog {
           }
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
+          .align(Alignment.Start)
           .width('100%')
 
           TextInput({ placeholder: 'Base URL（如 https://api.deepseek.com/v1）', text: this.draftBaseUrl })

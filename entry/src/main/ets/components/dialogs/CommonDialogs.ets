@@ -1,6 +1,7 @@
 import { AppColors } from '../../common/Constants';
 import { ThemePalette, getPalette } from '../../common/ThemeManager';
 import { ProfileInfo } from '../../model/AgentModel';
+import { HostItem } from '../../model/HostModel';
 
 @CustomDialog
 export struct ProfileEditDialog {
@@ -246,6 +247,148 @@ export struct ConfirmActionDialog {
     }
     .width('100%')
     .constraintSize({ maxWidth: 460 })
+    .padding(18)
+    .backgroundColor(this.palette().bgCard)
+    .borderRadius(16)
+  }
+}
+
+@CustomDialog
+export struct TargetHostPickerDialog {
+  @StorageProp('darkMode') isDark: boolean = false;
+  controller?: CustomDialogController;
+  hosts: HostItem[] = [];
+  commandPreview: string = '';
+  lastHostId: number = 0;
+  onSelectHost: (host: HostItem) => void = () => {};
+
+  private palette(): ThemePalette {
+    return getPalette(this.isDark);
+  }
+
+  private badgeLabel(item: HostItem): string {
+    if (item.mode === 'local') {
+      return 'LOCAL';
+    }
+    if (item.mode === 'sandbox') {
+      return '沙箱';
+    }
+    return 'SSH';
+  }
+
+  private badgeBg(item: HostItem): string {
+    if (item.mode === 'sandbox') {
+      return this.palette().successBg;
+    }
+    return this.palette().primaryLight;
+  }
+
+  private badgeColor(item: HostItem): string {
+    if (item.mode === 'local') {
+      return AppColors.CYAN;
+    }
+    if (item.mode === 'sandbox') {
+      return AppColors.SUCCESS;
+    }
+    return this.palette().primary;
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      Text('选择目标终端主机')
+        .fontSize(17)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.palette().textPrimary)
+
+      if (this.commandPreview.trim() !== '') {
+        Text(this.commandPreview.trim())
+          .width('100%')
+          .padding(9)
+          .fontSize(11)
+          .fontFamily('monospace')
+          .fontColor(AppColors.TEXT_TERMINAL_CYAN)
+          .backgroundColor(AppColors.BG_TERMINAL)
+          .borderRadius(8)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+
+      Scroll() {
+        Column({ space: 8 }) {
+          ForEach(this.hosts, (item: HostItem) => {
+            Row({ space: 10 }) {
+              Text(this.badgeLabel(item))
+                .fontSize(10)
+                .fontWeight(FontWeight.Bold)
+                .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+                .borderRadius(6)
+                .backgroundColor(this.badgeBg(item))
+                .fontColor(this.badgeColor(item))
+
+              Column({ space: 2 }) {
+                Row({ space: 6 }) {
+                  Text(item.name)
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.palette().textPrimary)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                  if (this.lastHostId > 0 && item.id === this.lastHostId) {
+                    Text('上次使用')
+                      .fontSize(10)
+                      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                      .borderRadius(8)
+                      .backgroundColor(this.palette().primaryLight)
+                      .fontColor(this.palette().primary)
+                  }
+                }
+                .width('100%')
+
+                Text(item.mode === 'local'
+                  ? '本机诊断终端（仅支持 ping / dns / tls / scan / curl 等内置命令）'
+                  : `${item.username}@${item.host}:${item.port}`)
+                  .fontSize(11)
+                  .fontFamily(item.mode === 'local' ? 'sans-serif' : 'monospace')
+                  .fontColor(this.palette().textMuted)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              Text('›')
+                .fontSize(16)
+                .fontColor(this.palette().textMuted)
+            }
+            .width('100%')
+            .padding(11)
+            .backgroundColor(this.palette().bgInput)
+            .borderRadius(10)
+            .onClick(() => {
+              this.controller?.close();
+              this.onSelectHost(item);
+            })
+          }, (item: HostItem) => `${item.id}_${item.mode}_${item.name}`)
+        }
+        .width('100%')
+      }
+      .constraintSize({ maxHeight: 280 })
+      .scrollBar(BarState.Off)
+      .width('100%')
+
+      Button('取消')
+        .width('100%')
+        .height(38)
+        .fontSize(13)
+        .backgroundColor(this.palette().bgInput)
+        .fontColor(this.palette().textSecondary)
+        .onClick(() => {
+          this.controller?.close();
+        })
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 480 })
     .padding(18)
     .backgroundColor(this.palette().bgCard)
     .borderRadius(16)

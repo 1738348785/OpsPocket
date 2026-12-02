@@ -327,6 +327,8 @@ struct NetProbePage {
               }
               .scrollable(ScrollDirection.Horizontal)
               .scrollBar(BarState.Off)
+              .align(Alignment.Start)
+              .width('100%')
 
               Row({ space: 8 }) {
                 Button(this.isProbing ? '探测中...' : '单端口探测')

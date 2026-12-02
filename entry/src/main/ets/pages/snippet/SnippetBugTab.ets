@@ -2,11 +2,14 @@ import { router } from '@kit.ArkUI';
 import { isWideScreen } from '../../common/BreakpointSystem';
 import { AppColors, PAGE_SIZE, Routes, SNIPPET_CATEGORIES, SnippetRouteParams, TerminalRouteParams } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
-import { copyToClipboard, formatErrorMessage, showToast } from '../../common/Utils';
+import { copyToClipboard, formatErrorMessage, isDangerousCommand, showToast } from '../../common/Utils';
 import { CommandBugDao } from '../../database/CommandBugDao';
+import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import { BugStatus, CommandBugItem, EntryKind } from '../../model/CommandBugModel';
+import { HostItem, sortHostsForCommandPicker } from '../../model/HostModel';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
+import { DangerCommandDialog, TargetHostPickerDialog } from '../../components/dialogs/CommonDialogs';
 
 @Component
 export struct SnippetBugTab {
@@ -24,8 +27,69 @@ export struct SnippetBugTab {
   @State hasMore: boolean = true;
   @State offsetCount: number = 0;
 
+  private dangerDialog: CustomDialogController | null = null;
+  private hostPickerDialog: CustomDialogController | null = null;
+
   private palette(): ThemePalette {
     return getPalette(this.isDark);
+  }
+
+  private async openHostPickerForCommand(cmd: string): Promise<void> {
+    try {
+      const allHosts: HostItem[] = await HostDao.queryPage('全部', 0, 50);
+      const lastHostId: number = await PrefsHelper.getInstance().getLastTerminalHostId();
+      const sorted: HostItem[] = sortHostsForCommandPicker(allHosts, lastHostId);
+      if (sorted.length === 0) {
+        const routeParams: TerminalRouteParams = { initialCommand: cmd };
+        router.pushUrl({ url: Routes.TERMINAL, params: routeParams });
+        return;
+      }
+      this.hostPickerDialog = new CustomDialogController({
+        builder: TargetHostPickerDialog({
+          hosts: sorted,
+          commandPreview: cmd,
+          lastHostId: lastHostId,
+          onSelectHost: (target: HostItem) => {
+            if (target.id > 0 && target.mode !== 'local') {
+              PrefsHelper.getInstance().setLastTerminalHostId(target.id).catch(() => {});
+            }
+            const routeParams: TerminalRouteParams = {
+              hostId: target.id,
+              hostMode: target.mode,
+              initialCommand: cmd
+            };
+            router.pushUrl({
+              url: Routes.TERMINAL,
+              params: routeParams
+            });
+          }
+        }),
+        autoCancel: true
+      });
+      this.hostPickerDialog.open();
+    } catch (_err) {
+      const routeParams: TerminalRouteParams = { initialCommand: cmd };
+      router.pushUrl({ url: Routes.TERMINAL, params: routeParams });
+    }
+  }
+
+  private launchCommandToTerminal(cmd: string): void {
+    const danger: string = isDangerousCommand(cmd);
+    if (danger !== '') {
+      this.dangerDialog = new CustomDialogController({
+        builder: DangerCommandDialog({
+          commandText: cmd,
+          reason: danger,
+          onConfirmExecute: () => {
+            this.openHostPickerForCommand(cmd);
+          }
+        }),
+        autoCancel: true
+      });
+      this.dangerDialog.open();
+      return;
+    }
+    this.openHostPickerForCommand(cmd);
   }
 
   aboutToAppear(): void {
@@ -302,11 +366,7 @@ export struct SnippetBugTab {
                           .backgroundColor(this.palette().primaryLight)
                           .fontColor(this.palette().primary)
                           .onClick(() => {
-                            const routeParams: TerminalRouteParams = { initialCommand: item.commandText };
-                            router.pushUrl({
-                              url: Routes.TERMINAL,
-                              params: routeParams
-                            });
+                            this.launchCommandToTerminal(item.commandText);
                           })
 
                         Blank()

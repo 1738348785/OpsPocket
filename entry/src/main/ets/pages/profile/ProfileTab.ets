@@ -323,7 +323,7 @@ export struct ProfileTab {
               .fontSize(14)
               .fontColor(this.palette().textPrimary)
             Blank()
-            Text(`${this.fontSize} fp`)
+            Text(`${this.fontSize} px`)
               .fontSize(12)
               .fontFamily('monospace')
               .fontColor(this.palette().textMuted)

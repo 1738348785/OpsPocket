@@ -210,6 +210,106 @@ TcpAttemptResult probeTcpAddress(
     return out;
 }
 
+bool isAddrRoutable(const struct addrinfo* rp) {
+    if (rp == nullptr || rp->ai_addr == nullptr) {
+        return false;
+    }
+    struct sockaddr_storage ss {};
+    std::memcpy(&ss, rp->ai_addr, rp->ai_addrlen);
+    if (ss.ss_family == AF_INET) {
+        auto* sin = reinterpret_cast<struct sockaddr_in*>(&ss);
+        if (sin->sin_port == 0) {
+            sin->sin_port = htons(80);
+        }
+    } else if (ss.ss_family == AF_INET6) {
+        auto* sin6 = reinterpret_cast<struct sockaddr_in6*>(&ss);
+        if (sin6->sin6_port == 0) {
+            sin6->sin6_port = htons(80);
+        }
+    }
+    int fd = socket(rp->ai_family, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        return false;
+    }
+    bool ok = (connect(fd, reinterpret_cast<const struct sockaddr*>(&ss), rp->ai_addrlen) == 0);
+    close(fd);
+    return ok;
+}
+
+bool isInstantUnreachableErr(int errNo) {
+    return errNo == ENETUNREACH || errNo == EHOSTUNREACH || errNo == EAFNOSUPPORT || errNo == EADDRNOTAVAIL;
+}
+
+TcpAttemptResult probeTcpAddrList(
+    const struct addrinfo* list,
+    int timeoutMs,
+    bool grabBanner
+) {
+    std::vector<const struct addrinfo*> candidates;
+    const struct addrinfo* firstRoutableV4 = nullptr;
+    const struct addrinfo* firstRoutableV6 = nullptr;
+    for (const struct addrinfo* rp = list; rp != nullptr; rp = rp->ai_next) {
+        if (rp->ai_family == AF_INET && firstRoutableV4 == nullptr && isAddrRoutable(rp)) {
+            firstRoutableV4 = rp;
+        } else if (rp->ai_family == AF_INET6 && firstRoutableV6 == nullptr && isAddrRoutable(rp)) {
+            firstRoutableV6 = rp;
+        }
+    }
+    if (firstRoutableV4 != nullptr) {
+        candidates.push_back(firstRoutableV4);
+    }
+    if (firstRoutableV6 != nullptr) {
+        candidates.push_back(firstRoutableV6);
+    }
+    for (const struct addrinfo* rp = list; rp != nullptr && candidates.size() < 4; rp = rp->ai_next) {
+        if (rp == firstRoutableV4 || rp == firstRoutableV6) {
+            continue;
+        }
+        candidates.push_back(rp);
+    }
+
+    TcpAttemptResult best;
+    bool hasBest = false;
+    int lastTriedFamily = AF_UNSPEC;
+    for (size_t i = 0; i < candidates.size(); ++i) {
+        const struct addrinfo* rp = candidates[i];
+        if (hasBest && !isInstantUnreachableErr(best.lastErr) && rp->ai_family == lastTriedFamily) {
+            continue;
+        }
+        TcpAttemptResult cur = probeTcpAddress(rp, timeoutMs, grabBanner);
+        lastTriedFamily = rp->ai_family;
+        if (cur.connected || cur.refused) {
+            return cur;
+        }
+        if (!hasBest || (isInstantUnreachableErr(best.lastErr) && !isInstantUnreachableErr(cur.lastErr))) {
+            best = cur;
+            hasBest = true;
+        }
+    }
+    return best;
+}
+
+const struct addrinfo* pickPreferredScanAddr(const struct addrinfo* list) {
+    const struct addrinfo* firstV4 = nullptr;
+    const struct addrinfo* firstRoutableV6 = nullptr;
+    for (const struct addrinfo* rp = list; rp != nullptr; rp = rp->ai_next) {
+        if (rp->ai_family == AF_INET) {
+            if (isAddrRoutable(rp)) {
+                return rp;
+            }
+            if (firstV4 == nullptr) {
+                firstV4 = rp;
+            }
+        } else if (rp->ai_family == AF_INET6 && firstRoutableV6 == nullptr && isAddrRoutable(rp)) {
+            firstRoutableV6 = rp;
+        }
+    }
+    if (firstRoutableV6 != nullptr) {
+        return firstRoutableV6;
+    }
+    return firstV4 != nullptr ? firstV4 : list;
+}
+
 bool tryIcmpEcho(
     const struct sockaddr_in* dst,
     int timeoutMs,
@@ -268,52 +368,74 @@ bool tryIcmpEcho(
         return false;
     }
 
-    struct pollfd pfd {};
-    pfd.fd = fd;
-    pfd.events = POLLIN;
-    int pr = poll(&pfd, 1, timeoutMs);
-    if (pr <= 0) {
-        outError = (pr == 0) ? "Request timeout" : strerror(errno);
-        close(fd);
-        return false;
-    }
-
-    uint8_t recvBuf[256] = {0};
-    char ctrlBuf[128] = {0};
-    struct sockaddr_in srcAddr {};
-    struct iovec iov {};
-    iov.iov_base = recvBuf;
-    iov.iov_len = sizeof(recvBuf);
-    struct msghdr msg {};
-    msg.msg_name = &srcAddr;
-    msg.msg_namelen = sizeof(srcAddr);
-    msg.msg_iov = &iov;
-    msg.msg_iovlen = 1;
-    msg.msg_control = ctrlBuf;
-    msg.msg_controllen = sizeof(ctrlBuf);
-
-    ssize_t rlen = recvmsg(fd, &msg, 0);
-    outLatencyMs = elapsedMsDouble(start);
-    close(fd);
-
-    if (rlen < static_cast<ssize_t>(sizeof(struct icmphdr))) {
-        outError = (rlen < 0) ? strerror(errno) : "Truncated ICMP reply";
-        return false;
-    }
-
-    const auto* reply = reinterpret_cast<const struct icmphdr*>(recvBuf);
-    if (reply->type != ICMP_ECHOREPLY) {
-        outError = "Unexpected ICMP type " + std::to_string(reply->type);
-        return false;
-    }
-
-    for (struct cmsghdr* cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
-        if (cmsg->cmsg_level == IPPROTO_IP && cmsg->cmsg_type == IP_TTL &&
-            cmsg->cmsg_len >= CMSG_LEN(sizeof(int))) {
-            std::memcpy(&outTtl, CMSG_DATA(cmsg), sizeof(int));
+    auto deadline = start + std::chrono::milliseconds(timeoutMs);
+    while (true) {
+        auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            outError = "Request timeout";
+            close(fd);
+            return false;
         }
+        int remainMs = static_cast<int>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count()
+        );
+        struct pollfd pfd {};
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        int pr = poll(&pfd, 1, std::max(1, remainMs));
+        if (pr < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            outError = strerror(errno);
+            close(fd);
+            return false;
+        }
+        if (pr == 0) {
+            outError = "Request timeout";
+            close(fd);
+            return false;
+        }
+
+        uint8_t recvBuf[256] = {0};
+        char ctrlBuf[128] = {0};
+        struct sockaddr_in srcAddr {};
+        struct iovec iov {};
+        iov.iov_base = recvBuf;
+        iov.iov_len = sizeof(recvBuf);
+        struct msghdr msg {};
+        msg.msg_name = &srcAddr;
+        msg.msg_namelen = sizeof(srcAddr);
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = ctrlBuf;
+        msg.msg_controllen = sizeof(ctrlBuf);
+
+        ssize_t rlen = recvmsg(fd, &msg, 0);
+        if (rlen < static_cast<ssize_t>(sizeof(struct icmphdr))) {
+            outError = (rlen < 0) ? strerror(errno) : "Truncated ICMP reply";
+            close(fd);
+            return false;
+        }
+
+        const auto* reply = reinterpret_cast<const struct icmphdr*>(recvBuf);
+        if (reply->type != ICMP_ECHOREPLY) {
+            continue;
+        }
+        if (ntohs(reply->un.echo.sequence) != seq) {
+            continue;
+        }
+
+        outLatencyMs = elapsedMsDouble(start);
+        close(fd);
+        for (struct cmsghdr* cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
+            if (cmsg->cmsg_level == IPPROTO_IP && cmsg->cmsg_type == IP_TTL &&
+                cmsg->cmsg_len >= CMSG_LEN(sizeof(int))) {
+                std::memcpy(&outTtl, CMSG_DATA(cmsg), sizeof(int));
+            }
+        }
+        return true;
     }
-    return true;
 }
 
 struct DnsJob {
@@ -434,7 +556,7 @@ void executePingWork(napi_env /*env*/, void* data) {
             job->error = std::string("DNS 解析失败: ") + gai_strerror(rc);
             return;
         }
-        TcpAttemptResult r = probeTcpAddress(res, clampedTimeout, false);
+        TcpAttemptResult r = probeTcpAddrList(res, clampedTimeout, false);
         freeaddrinfo(res);
         job->usedProtocol = "TCP";
         job->resolvedIp = r.resolvedIp;
@@ -494,7 +616,7 @@ void executePingWork(napi_env /*env*/, void* data) {
             }
             continue;
         }
-        TcpAttemptResult r = probeTcpAddress(res, std::min(clampedTimeout, 1500), false);
+        TcpAttemptResult r = probeTcpAddrList(res, std::min(clampedTimeout, 1500), false);
         freeaddrinfo(res);
         if (job->resolvedIp.empty()) {
             job->resolvedIp = r.resolvedIp;
@@ -711,13 +833,14 @@ void executeScanWork(napi_env /*env*/, void* data) {
         return;
     }
 
-    job->resolvedIp = sockaddrToIp(res->ai_addr);
+    const struct addrinfo* targetAddr = pickPreferredScanAddr(res);
+    job->resolvedIp = sockaddrToIp(targetAddr->ai_addr);
     const size_t kBatchSize = 24;
     for (size_t offset = 0; offset < job->ports.size(); offset += kBatchSize) {
         size_t end = std::min(job->ports.size(), offset + kBatchSize);
         std::vector<int> batch(job->ports.begin() + static_cast<ptrdiff_t>(offset),
                                job->ports.begin() + static_cast<ptrdiff_t>(end));
-        scanPortBatch(res, batch, clampedTimeout, job->results);
+        scanPortBatch(targetAddr, batch, clampedTimeout, job->results);
     }
     freeaddrinfo(res);
     job->ok = true;

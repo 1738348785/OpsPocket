@@ -176,13 +176,31 @@ struct TerminalPage {
       }
     }
     if (found === null) {
-      const list: HostItem[] = await HostDao.queryPage('全部', 0, 1);
-      if (list.length > 0) {
+      const lastHostId: number = await PrefsHelper.getInstance().getLastTerminalHostId();
+      if (lastHostId > 0) {
+        const lastHost: HostItem | null = await HostDao.getById(lastHostId);
+        if (lastHost !== null && lastHost.mode !== 'local') {
+          found = lastHost;
+        }
+      }
+    }
+    if (found === null) {
+      const list: HostItem[] = await HostDao.queryPage('全部', 0, 20);
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].mode !== 'local') {
+          found = list[i];
+          break;
+        }
+      }
+      if (found === null && list.length > 0) {
         found = list[0];
       }
     }
     if (found !== null) {
       this.host = found;
+      if (found.id > 0 && found.mode !== 'local') {
+        PrefsHelper.getInstance().setLastTerminalHostId(found.id).catch(() => {});
+      }
     } else {
       this.host = {
         id: 1,

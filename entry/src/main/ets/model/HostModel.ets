@@ -52,3 +52,35 @@ export function cloneHostItem(src: HostItem): HostItem {
     updatedAt: src.updatedAt
   };
 }
+
+function commandPickerHostRank(item: HostItem, lastHostId: number): number {
+  if (lastHostId > 0 && item.id === lastHostId && item.mode !== 'local') {
+    return 0;
+  }
+  if (item.mode === 'ssh') {
+    return 1;
+  }
+  if (item.mode === 'sandbox') {
+    return 2;
+  }
+  return 3;
+}
+
+export function sortHostsForCommandPicker(hosts: HostItem[], lastHostId: number = 0): HostItem[] {
+  const indexed: HostItem[] = [];
+  for (let i = 0; i < hosts.length; i++) {
+    indexed.push(hosts[i]);
+  }
+  indexed.sort((a: HostItem, b: HostItem) => {
+    const ra: number = commandPickerHostRank(a, lastHostId);
+    const rb: number = commandPickerHostRank(b, lastHostId);
+    if (ra !== rb) {
+      return ra - rb;
+    }
+    if (a.isPinned !== b.isPinned) {
+      return a.isPinned ? -1 : 1;
+    }
+    return b.updatedAt - a.updatedAt;
+  });
+  return indexed;
+}

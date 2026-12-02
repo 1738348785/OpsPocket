@@ -6,6 +6,7 @@ import { copyToClipboard, formatShortTime, padTwo, showToast } from '../../commo
 import { ToolHistoryDao } from '../../database/ToolHistoryDao';
 import { ToolHistoryItem } from '../../model/ToolHistoryModel';
 import { EmptyStateView } from '../../components/CommonStateViews';
+import { ConfirmActionDialog } from '../../components/dialogs/CommonDialogs';
 
 interface ToolGridEntry {
   key: string;
@@ -25,6 +26,7 @@ export struct ToolsHomeTab {
   @State nowSec: number = Math.floor(Date.now() / 1000);
   @State historyList: ToolHistoryItem[] = [];
   private timerId: number = -1;
+  private clearHistoryDialog: CustomDialogController | null = null;
 
   private readonly gridItems: ToolGridEntry[] = [
     { key: 'probe', badge: 'TCP', title: 'TCP / HTTP 探针', subtitle: '单端口与常用端口扫描', route: Routes.NET_PROBE, calcTab: 0 },
@@ -325,10 +327,22 @@ export struct ToolsHomeTab {
               Text('清空')
                 .fontSize(12)
                 .fontColor(this.palette().textMuted)
-                .onClick(async () => {
-                  await ToolHistoryDao.clearAll();
-                  await this.loadHistory();
-                  showToast('已清空记录');
+                .onClick(() => {
+                  this.clearHistoryDialog = new CustomDialogController({
+                    builder: ConfirmActionDialog({
+                      title: '确认清空工具历史',
+                      message: `确定要清空全部 ${this.historyList.length} 条工具执行记录吗？该操作不可撤销。`,
+                      confirmLabel: '确认清空',
+                      isDanger: true,
+                      onConfirm: async () => {
+                        await ToolHistoryDao.clearAll();
+                        await this.loadHistory();
+                        showToast('已清空记录');
+                      }
+                    }),
+                    autoCancel: true
+                  });
+                  this.clearHistoryDialog.open();
                 })
             }
           }

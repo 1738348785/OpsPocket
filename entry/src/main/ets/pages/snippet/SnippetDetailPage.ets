@@ -1,10 +1,14 @@
 import { router } from '@kit.ArkUI';
 import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
-import { copyToClipboard, formatTimestamp, showToast } from '../../common/Utils';
+import { copyToClipboard, formatTimestamp, isDangerousCommand, showToast } from '../../common/Utils';
 import { CommandBugDao } from '../../database/CommandBugDao';
+import { HostDao } from '../../database/HostDao';
+import { PrefsHelper } from '../../database/PrefsHelper';
 import { BugStatus, CommandBugItem, EntryKind, createDefaultCommandBug } from '../../model/CommandBugModel';
+import { HostItem, sortHostsForCommandPicker } from '../../model/HostModel';
 import { QuickNoteDialog } from '../../components/dialogs/AgentModelDialogs';
+import { ConfirmActionDialog, DangerCommandDialog, TargetHostPickerDialog } from '../../components/dialogs/CommonDialogs';
 
 interface SnippetDetailParams {
   id?: number;
@@ -25,9 +29,88 @@ struct SnippetDetailPage {
   @State isSaving: boolean = false;
 
   private quickDialog: CustomDialogController | null = null;
+  private deleteDialog: CustomDialogController | null = null;
+  private dangerDialog: CustomDialogController | null = null;
+  private hostPickerDialog: CustomDialogController | null = null;
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
+  }
+
+  private openDeleteConfirmDialog(): void {
+    this.deleteDialog = new CustomDialogController({
+      builder: ConfirmActionDialog({
+        title: '确认删除记录',
+        message: `确定要删除「${this.item.title}」吗？该操作不可撤销。`,
+        confirmLabel: '确认删除',
+        isDanger: true,
+        onConfirm: async () => {
+          await CommandBugDao.deleteById(this.item.id);
+          showToast('已删除该条记录');
+          router.back();
+        }
+      }),
+      autoCancel: true
+    });
+    this.deleteDialog.open();
+  }
+
+  private async openHostPickerForCommand(cmd: string): Promise<void> {
+    try {
+      const allHosts: HostItem[] = await HostDao.queryPage('全部', 0, 50);
+      const lastHostId: number = await PrefsHelper.getInstance().getLastTerminalHostId();
+      const sorted: HostItem[] = sortHostsForCommandPicker(allHosts, lastHostId);
+      if (sorted.length === 0) {
+        const routeParams: TerminalRouteParams = { initialCommand: cmd };
+        router.pushUrl({ url: Routes.TERMINAL, params: routeParams });
+        return;
+      }
+      this.hostPickerDialog = new CustomDialogController({
+        builder: TargetHostPickerDialog({
+          hosts: sorted,
+          commandPreview: cmd,
+          lastHostId: lastHostId,
+          onSelectHost: (target: HostItem) => {
+            if (target.id > 0 && target.mode !== 'local') {
+              PrefsHelper.getInstance().setLastTerminalHostId(target.id).catch(() => {});
+            }
+            const routeParams: TerminalRouteParams = {
+              hostId: target.id,
+              hostMode: target.mode,
+              initialCommand: cmd
+            };
+            router.pushUrl({
+              url: Routes.TERMINAL,
+              params: routeParams
+            });
+          }
+        }),
+        autoCancel: true
+      });
+      this.hostPickerDialog.open();
+    } catch (_err) {
+      const routeParams: TerminalRouteParams = { initialCommand: cmd };
+      router.pushUrl({ url: Routes.TERMINAL, params: routeParams });
+    }
+  }
+
+  private launchCommandToTerminal(cmd: string): void {
+    const danger: string = isDangerousCommand(cmd);
+    if (danger !== '') {
+      this.dangerDialog = new CustomDialogController({
+        builder: DangerCommandDialog({
+          commandText: cmd,
+          reason: danger,
+          onConfirmExecute: () => {
+            this.openHostPickerForCommand(cmd);
+          }
+        }),
+        autoCancel: true
+      });
+      this.dangerDialog.open();
+      return;
+    }
+    this.openHostPickerForCommand(cmd);
   }
 
   async aboutToAppear(): Promise<void> {
@@ -144,10 +227,8 @@ struct SnippetDetailPage {
             .fontSize(12)
             .backgroundColor(this.palette().dangerBg)
             .fontColor(AppColors.DANGER)
-            .onClick(async () => {
-              await CommandBugDao.deleteById(this.item.id);
-              showToast('已删除该条记录');
-              router.back();
+            .onClick(() => {
+              this.openDeleteConfirmDialog();
             })
         }
       }
@@ -327,18 +408,14 @@ struct SnippetDetailPage {
                   })
               }
 
-              Button('带入终端立即执行')
+              Button('带入终端执行')
                 .width('100%')
                 .height(40)
                 .fontSize(14)
                 .backgroundColor(this.palette().primary)
                 .fontColor(Color.White)
                 .onClick(() => {
-                  const routeParams: TerminalRouteParams = { initialCommand: this.item.commandText };
-                  router.pushUrl({
-                    url: Routes.TERMINAL,
-                    params: routeParams
-                  });
+                  this.launchCommandToTerminal(this.item.commandText);
                 })
             }
             .width('100%')

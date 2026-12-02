@@ -212,6 +212,78 @@ static std::string trimLine(const std::string& raw) {
     return raw.substr(start, end - start + 1);
 }
 
+static std::string normalizePrivateKeyPem(const std::string& raw) {
+    std::string trimmed = trimLine(raw);
+    if (trimmed.empty()) {
+        return "";
+    }
+    std::string out;
+    out.reserve(trimmed.size() + 2);
+    for (size_t i = 0; i < trimmed.size(); ++i) {
+        char c = trimmed[i];
+        if (c == '\r') {
+            if (i + 1 < trimmed.size() && trimmed[i + 1] == '\n') {
+                ++i;
+            }
+            out.push_back('\n');
+        } else {
+            out.push_back(c);
+        }
+    }
+    if (!out.empty() && out.back() != '\n') {
+        out.push_back('\n');
+    }
+    return out;
+}
+
+static std::string stripTrailingSlashes(const std::string& p) {
+    if (p.empty()) {
+        return "/";
+    }
+    size_t end = p.size();
+    while (end > 1 && p[end - 1] == '/') {
+        --end;
+    }
+    return p.substr(0, end);
+}
+
+static bool isBinaryContent(const std::string& data) {
+    if (data.empty()) {
+        return false;
+    }
+    size_t sampleLen = std::min<size_t>(data.size(), 8192);
+    size_t suspectCount = 0;
+    for (size_t i = 0; i < sampleLen; ++i) {
+        unsigned char ch = static_cast<unsigned char>(data[i]);
+        if (ch == 0x00) {
+            return true;
+        }
+        if ((ch < 0x09) || (ch >= 0x0E && ch <= 0x1F && ch != 0x1B)) {
+            ++suspectCount;
+        }
+    }
+    return (suspectCount * 10) > sampleLen;
+}
+
+static bool parseOctalModeStrict(const std::string& raw, unsigned long& outMode) {
+    std::string cleaned = trimLine(raw);
+    if (cleaned.size() < 3 || cleaned.size() > 4) {
+        return false;
+    }
+    for (char c : cleaned) {
+        if (c < '0' || c > '7') {
+            return false;
+        }
+    }
+    char* endPtr = nullptr;
+    long val = strtol(cleaned.c_str(), &endPtr, 8);
+    if (endPtr == cleaned.c_str() || *endPtr != '\0' || val < 0 || val > 07777L) {
+        return false;
+    }
+    outMode = static_cast<unsigned long>(val);
+    return true;
+}
+
 static std::string sanitizeHostKeyField(const std::string& val) {
     std::string cleaned;
     cleaned.reserve(val.size());
@@ -477,6 +549,11 @@ static int connectTcpSocket(
             if (oldFlags >= 0) {
                 fcntl(fd, F_SETFL, oldFlags);
             }
+            struct timeval tv {};
+            tv.tv_sec = 12;
+            tv.tv_usec = 0;
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
             outSockFd = fd;
             freeaddrinfo(res);
             return 0;
@@ -636,7 +713,8 @@ static bool openAndAuthenticateSsh(
     std::string methods = userauthList != nullptr ? std::string(userauthList) : "";
 
     if (cfg.authType == "key") {
-        if (cfg.privateKey.empty()) {
+        std::string normalizedKey = normalizePrivateKeyPem(cfg.privateKey);
+        if (normalizedKey.empty()) {
             outError = "已选择密钥认证，但私钥内容为空";
             conn.closeAll();
             return false;
@@ -648,12 +726,14 @@ static bool openAndAuthenticateSsh(
             cfg.username.size(),
             nullptr,
             0,
-            cfg.privateKey.c_str(),
-            cfg.privateKey.size(),
+            normalizedKey.c_str(),
+            normalizedKey.size(),
             pass
         );
+        bool isOpenSshKey = normalizedKey.find("OPENSSH PRIVATE KEY") != std::string::npos;
+        secureZeroString(normalizedKey);
         if (authRc != 0) {
-            std::string hint = cfg.privateKey.find("OPENSSH PRIVATE KEY") != std::string::npos
+            std::string hint = isOpenSshKey
                 ? "（提示：已支持 Ed25519 / RSA / ECDSA 私钥；请核对公钥已写入服务器 authorized_keys 且加密私钥的 Passphrase 正确）"
                 : "";
             outError = describeSshSessionError(conn.session, "SSH 私钥认证失败") + hint;
@@ -1058,8 +1138,14 @@ static void shellWorkerLoop(std::shared_ptr<SshSessionContext> ctx) {
         }
 
         int keepaliveNextSec = 5;
-        libssh2_keepalive_send(conn.session, &keepaliveNextSec);
-        int waitMs = std::max(50, std::min(keepaliveNextSec * 1000, 5000));
+        int kaRc = libssh2_keepalive_send(conn.session, &keepaliveNextSec);
+        if (kaRc < 0 && kaRc != LIBSSH2_ERROR_EAGAIN) {
+            if (!ctx->stopRequested.load()) {
+                emitError(ctx, describeSshSessionError(conn.session, "SSH 保活探测失败，连接已中断"));
+            }
+            break;
+        }
+        int waitMs = std::max(50, std::min(std::max(1, keepaliveNextSec) * 1000, 5000));
 
         // 4. Poll socket and wakeup pipe
         int dirs = libssh2_session_block_directions(conn.session);
@@ -1082,6 +1168,7 @@ static void shellWorkerLoop(std::shared_ptr<SshSessionContext> ctx) {
         }
     }
 
+    libssh2_session_set_timeout(conn.session, 2000);
     libssh2_session_set_blocking(conn.session, 1);
     libssh2_channel_close(channel);
     libssh2_channel_free(channel);
@@ -1327,6 +1414,7 @@ static napi_value NapiCloseShell(napi_env env, napi_callback_info info) {
 enum class SftpOpKind {
     PROBE,
     LIST_DIR,
+    LIST_DIR_RESOLVED,
     READ_FILE,
     WRITE_FILE,
     MKDIR,
@@ -1391,8 +1479,24 @@ static void executeAsyncSshWork(napi_env env, void* data) {
         return;
     }
 
-    if (job->op == SftpOpKind::LIST_DIR) {
-        std::string dirPath = job->path.empty() ? "/" : job->path;
+    if (job->op == SftpOpKind::LIST_DIR || job->op == SftpOpKind::LIST_DIR_RESOLVED) {
+        std::string dirPath = trimLine(job->path);
+        if (dirPath.empty() || dirPath == "~") {
+            char resolvedBuf[2048] = {0};
+            int rlen = libssh2_sftp_realpath(
+                sftp, ".", resolvedBuf, static_cast<unsigned int>(sizeof(resolvedBuf) - 1)
+            );
+            if (rlen > 0) {
+                size_t safeLen = std::min<size_t>(static_cast<size_t>(rlen), sizeof(resolvedBuf) - 1);
+                resolvedBuf[safeLen] = '\0';
+                dirPath = stripTrailingSlashes(std::string(resolvedBuf, safeLen));
+            } else {
+                dirPath = "/";
+            }
+        } else {
+            dirPath = stripTrailingSlashes(dirPath);
+        }
+        job->textResult = dirPath;
         LIBSSH2_SFTP_HANDLE* dir = libssh2_sftp_opendir(sftp, dirPath.c_str());
         if (dir == nullptr) {
             job->ok = false;
@@ -1441,7 +1545,7 @@ static void executeAsyncSshWork(napi_env env, void* data) {
             (attrs.flags & LIBSSH2_SFTP_ATTR_SIZE) != 0 &&
             attrs.filesize > kMaxSftpReadBytes) {
             job->ok = false;
-            job->error = "文件超过 512KB 在线编辑上限，请在终端使用 tail/head/grep 查看";
+            job->error = "文件超过 512KB 在线编辑上限，请在终端使用 tail/head/grep 查看或直接下载";
         } else {
             LIBSSH2_SFTP_HANDLE* fh = libssh2_sftp_open(sftp, job->path.c_str(), LIBSSH2_FXF_READ, 0);
             if (fh == nullptr) {
@@ -1450,18 +1554,32 @@ static void executeAsyncSshWork(napi_env env, void* data) {
             } else {
                 std::string content;
                 char buf[8192];
+                bool checkedInitial = false;
                 while (true) {
                     ssize_t n = libssh2_sftp_read(fh, buf, sizeof(buf));
                     if (n > 0) {
                         if (content.size() + static_cast<size_t>(n) > kMaxSftpReadBytes) {
                             job->ok = false;
-                            job->error = "文件超过 512KB 在线读取上限";
+                            job->error = "文件超过 512KB 在线读取上限，请使用「下载」导出查看";
                             break;
                         }
                         content.append(buf, static_cast<size_t>(n));
+                        if (!checkedInitial && content.size() >= 1024) {
+                            checkedInitial = true;
+                            if (isBinaryContent(content)) {
+                                job->ok = false;
+                                job->error = "检测到二进制文件，暂不支持在线文本编辑，请使用「下载」导出查看";
+                                break;
+                            }
+                        }
                     } else if (n == 0) {
-                        job->ok = true;
-                        job->textResult = std::move(content);
+                        if (isBinaryContent(content)) {
+                            job->ok = false;
+                            job->error = "检测到二进制文件，暂不支持在线文本编辑，请使用「下载」导出查看";
+                        } else {
+                            job->ok = true;
+                            job->textResult = std::move(content);
+                        }
                         break;
                     } else {
                         job->ok = false;
@@ -1524,13 +1642,19 @@ static void executeAsyncSshWork(napi_env env, void* data) {
             job->error = describeSshSessionError(conn.session, "重命名/移动失败");
         }
     } else if (job->op == SftpOpKind::CHMOD) {
-        LIBSSH2_SFTP_ATTRIBUTES attrs {};
-        attrs.flags = LIBSSH2_SFTP_ATTR_PERMISSIONS;
-        attrs.permissions = static_cast<unsigned long>(strtol(job->arg2.c_str(), nullptr, 8));
-        int rc = libssh2_sftp_setstat(sftp, job->path.c_str(), &attrs);
-        job->ok = (rc == 0);
-        if (!job->ok) {
-            job->error = describeSshSessionError(conn.session, "修改权限失败");
+        unsigned long parsedMode = 0;
+        if (!parseOctalModeStrict(job->arg2, parsedMode)) {
+            job->ok = false;
+            job->error = "无效的八进制权限值: " + job->arg2;
+        } else {
+            LIBSSH2_SFTP_ATTRIBUTES attrs {};
+            attrs.flags = LIBSSH2_SFTP_ATTR_PERMISSIONS;
+            attrs.permissions = parsedMode;
+            int rc = libssh2_sftp_setstat(sftp, job->path.c_str(), &attrs);
+            job->ok = (rc == 0);
+            if (!job->ok) {
+                job->error = describeSshSessionError(conn.session, "修改权限失败");
+            }
         }
     } else if (job->op == SftpOpKind::DELETE_PATH) {
         job->ok = deleteSftpRecursive(sftp, job->path, 0, job->error);
@@ -1665,6 +1789,19 @@ static void completeAsyncSshWork(napi_env env, napi_status status, void* data) {
             napi_set_element(env, arr, static_cast<uint32_t>(i), createSshEntryObject(env, job->entries[i]));
         }
         napi_resolve_deferred(env, job->deferred, arr);
+    } else if (job->op == SftpOpKind::LIST_DIR_RESOLVED) {
+        napi_value obj = nullptr;
+        napi_create_object(env, &obj);
+        napi_value vPath = nullptr;
+        napi_create_string_utf8(env, job->textResult.c_str(), job->textResult.size(), &vPath);
+        napi_value arr = nullptr;
+        napi_create_array_with_length(env, job->entries.size(), &arr);
+        for (size_t i = 0; i < job->entries.size(); ++i) {
+            napi_set_element(env, arr, static_cast<uint32_t>(i), createSshEntryObject(env, job->entries[i]));
+        }
+        napi_set_named_property(env, obj, "resolvedPath", vPath);
+        napi_set_named_property(env, obj, "entries", arr);
+        napi_resolve_deferred(env, job->deferred, obj);
     } else if (job->op == SftpOpKind::READ_FILE) {
         napi_value strVal = nullptr;
         napi_create_string_utf8(env, job->textResult.data(), job->textResult.size(), &strVal);
@@ -1712,6 +1849,7 @@ static napi_value enqueueAsyncWork(napi_env env, napi_callback_info info, SftpOp
     }
 
     if (op == SftpOpKind::DOWNLOAD_TO_FD && argc >= 3) {
+        job->path = getNapiDirectString(env, args[1]);
         int64_t fdVal = -1;
         napi_get_value_int64(env, args[2], &fdVal);
         job->localFd = static_cast<int>(fdVal);
@@ -1727,6 +1865,19 @@ static napi_value enqueueAsyncWork(napi_env env, napi_callback_info info, SftpOp
         if (minArgs >= 3) {
             job->arg2 = getNapiDirectString(env, args[2]);
         }
+    }
+
+    bool requiresPath = (op == SftpOpKind::READ_FILE || op == SftpOpKind::WRITE_FILE ||
+                         op == SftpOpKind::MKDIR || op == SftpOpKind::RENAME ||
+                         op == SftpOpKind::CHMOD || op == SftpOpKind::DELETE_PATH ||
+                         op == SftpOpKind::DOWNLOAD_TO_FD || op == SftpOpKind::UPLOAD_FROM_FD);
+    if (requiresPath && trimLine(job->path).empty()) {
+        delete job;
+        napi_value msg = nullptr, errObj = nullptr;
+        napi_create_string_utf8(env, "远程目标路径不能为空", NAPI_AUTO_LENGTH, &msg);
+        napi_create_error(env, nullptr, msg, &errObj);
+        napi_reject_deferred(env, deferred, errObj);
+        return promise;
     }
 
     napi_value resourceName = nullptr;
@@ -1752,6 +1903,9 @@ static napi_value NapiProbeSsh(napi_env env, napi_callback_info info) {
 }
 static napi_value NapiSftpListDir(napi_env env, napi_callback_info info) {
     return enqueueAsyncWork(env, info, SftpOpKind::LIST_DIR, 2);
+}
+static napi_value NapiSftpListDirResolved(napi_env env, napi_callback_info info) {
+    return enqueueAsyncWork(env, info, SftpOpKind::LIST_DIR_RESOLVED, 2);
 }
 static napi_value NapiSftpReadFile(napi_env env, napi_callback_info info) {
     return enqueueAsyncWork(env, info, SftpOpKind::READ_FILE, 2);
@@ -1822,6 +1976,7 @@ static napi_value Init(napi_env env, napi_value exports) {
         { "closeShell", nullptr, NapiCloseShell, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "probeSsh", nullptr, NapiProbeSsh, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpListDir", nullptr, NapiSftpListDir, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "sftpListDirResolved", nullptr, NapiSftpListDirResolved, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpReadFile", nullptr, NapiSftpReadFile, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpWriteFile", nullptr, NapiSftpWriteFile, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "sftpMkdir", nullptr, NapiSftpMkdir, nullptr, nullptr, nullptr, napi_default, nullptr },

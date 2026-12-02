@@ -4,6 +4,7 @@ import { AppColors, Routes, TerminalRouteParams } from '../../common/Constants';
 import { ThemePalette, getCardShadow, getPalette } from '../../common/ThemeManager';
 import { copyToClipboard, formatShortTime, isDangerousCommand, showToast } from '../../common/Utils';
 import { ChatDao } from '../../database/ChatDao';
+import { HostDao } from '../../database/HostDao';
 import { PrefsHelper } from '../../database/PrefsHelper';
 import {
   ChatMessageItem,
@@ -15,9 +16,10 @@ import {
   buildRenderedChatMessages,
   isLocalApiEndpoint
 } from '../../model/AgentModel';
+import { HostItem, sortHostsForCommandPicker } from '../../model/HostModel';
 import { AgentReply, AgentService } from '../../services/AgentService';
 import { SessionRenameDialog } from '../../components/dialogs/AgentModelDialogs';
-import { DangerCommandDialog } from '../../components/dialogs/CommonDialogs';
+import { ConfirmActionDialog, DangerCommandDialog, TargetHostPickerDialog } from '../../components/dialogs/CommonDialogs';
 import { EmptyStateView } from '../../components/CommonStateViews';
 
 interface QuickPromptItem {
@@ -47,6 +49,8 @@ export struct AgentChatTab {
   private scroller: Scroller = new Scroller();
   private dangerDialog: CustomDialogController | null = null;
   private renameDialog: CustomDialogController | null = null;
+  private deleteSessionDialog: CustomDialogController | null = null;
+  private hostPickerDialog: CustomDialogController | null = null;
   private readonly quickPrompts: QuickPromptItem[] = [
     { label: '查主机与沙箱', prompt: '帮我查看当前有哪些主机和沙箱' },
     { label: '未解决故障', prompt: '有哪些未解决的排查中故障？' },
@@ -192,6 +196,22 @@ export struct AgentChatTab {
     return fallback;
   }
 
+  private openDeleteSessionDialog(sess: ChatSessionSummary): void {
+    this.deleteSessionDialog = new CustomDialogController({
+      builder: ConfirmActionDialog({
+        title: '确认删除会话',
+        message: `确定要删除「${sess.title}」及其全部 ${sess.messageCount} 条对话记录吗？该操作不可撤销。`,
+        confirmLabel: '确认删除',
+        isDanger: true,
+        onConfirm: () => {
+          this.deleteSession(sess);
+        }
+      }),
+      autoCancel: true
+    });
+    this.deleteSessionDialog.open();
+  }
+
   private sessionMenuItems(sess: ChatSessionSummary): MenuElement[] {
     return [
       {
@@ -203,7 +223,7 @@ export struct AgentChatTab {
       {
         value: '删除会话',
         action: () => {
-          this.deleteSession(sess);
+          this.openDeleteSessionDialog(sess);
         }
       }
     ];
@@ -308,15 +328,30 @@ export struct AgentChatTab {
     }
   }
 
-  private launchCommandToTerminal(cmd: string): void {
-    const danger: string = isDangerousCommand(cmd);
-    if (danger !== '') {
-      this.dangerDialog = new CustomDialogController({
-        builder: DangerCommandDialog({
-          commandText: cmd,
-          reason: danger,
-          onConfirmExecute: () => {
-            const routeParams: TerminalRouteParams = { initialCommand: cmd };
+  private async openHostPickerForCommand(cmd: string): Promise<void> {
+    try {
+      const allHosts: HostItem[] = await HostDao.queryPage('全部', 0, 50);
+      const lastHostId: number = await PrefsHelper.getInstance().getLastTerminalHostId();
+      const sorted: HostItem[] = sortHostsForCommandPicker(allHosts, lastHostId);
+      if (sorted.length === 0) {
+        const routeParams: TerminalRouteParams = { initialCommand: cmd };
+        router.pushUrl({ url: Routes.TERMINAL, params: routeParams });
+        return;
+      }
+      this.hostPickerDialog = new CustomDialogController({
+        builder: TargetHostPickerDialog({
+          hosts: sorted,
+          commandPreview: cmd,
+          lastHostId: lastHostId,
+          onSelectHost: (target: HostItem) => {
+            if (target.id > 0 && target.mode !== 'local') {
+              PrefsHelper.getInstance().setLastTerminalHostId(target.id).catch(() => {});
+            }
+            const routeParams: TerminalRouteParams = {
+              hostId: target.id,
+              hostMode: target.mode,
+              initialCommand: cmd
+            };
             router.pushUrl({
               url: Routes.TERMINAL,
               params: routeParams
@@ -325,14 +360,30 @@ export struct AgentChatTab {
         }),
         autoCancel: true
       });
+      this.hostPickerDialog.open();
+    } catch (_err) {
+      const routeParams: TerminalRouteParams = { initialCommand: cmd };
+      router.pushUrl({ url: Routes.TERMINAL, params: routeParams });
+    }
+  }
+
+  private launchCommandToTerminal(cmd: string): void {
+    const danger: string = isDangerousCommand(cmd);
+    if (danger !== '') {
+      this.dangerDialog = new CustomDialogController({
+        builder: DangerCommandDialog({
+          commandText: cmd,
+          reason: danger,
+          onConfirmExecute: () => {
+            this.openHostPickerForCommand(cmd);
+          }
+        }),
+        autoCancel: true
+      });
       this.dangerDialog.open();
       return;
     }
-    const routeParams: TerminalRouteParams = { initialCommand: cmd };
-    router.pushUrl({
-      url: Routes.TERMINAL,
-      params: routeParams
-    });
+    this.openHostPickerForCommand(cmd);
   }
 
   build() {

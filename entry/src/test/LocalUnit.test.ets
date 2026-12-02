@@ -30,6 +30,7 @@ import {
   normalizeBaseUrl,
   parseModelIdsFromJson
 } from '../main/ets/model/AgentModel';
+import { HostItem, sortHostsForCommandPicker } from '../main/ets/model/HostModel';
 
 export default function localUnitTest() {
   describe('OpsPocketLocalUnitTest', () => {
@@ -227,6 +228,65 @@ export default function localUnitTest() {
       expect(formatLatencyMs(0.42)).assertEqual('0.4 ms');
       expect(formatLatencyMs(12.34)).assertEqual('12.3 ms');
       expect(formatLatencyMs(128.6)).assertEqual('129 ms');
+    });
+
+    it('sortHostsForCommandPickerPrioritizesLastNonLocalAndSshBeforeLocal', 0, () => {
+      const sampleHosts: HostItem[] = [
+        {
+          id: 1,
+          name: 'Local',
+          mode: 'local',
+          host: 'localhost',
+          port: 0,
+          username: 'local',
+          authType: 'password',
+          password: '',
+          privateKey: '',
+          groupName: '本机终端',
+          remark: '',
+          isPinned: true,
+          updatedAt: 5000
+        },
+        {
+          id: 2,
+          name: 'sandbox-web-01',
+          mode: 'sandbox',
+          host: '127.0.0.1',
+          port: 22,
+          username: 'ops',
+          authType: 'password',
+          password: '',
+          privateKey: '',
+          groupName: '仿真沙箱',
+          remark: '',
+          isPinned: true,
+          updatedAt: 4000
+        },
+        {
+          id: 3,
+          name: 'prod-ssh',
+          mode: 'ssh',
+          host: '10.0.0.2',
+          port: 22,
+          username: 'root',
+          authType: 'key',
+          password: '',
+          privateKey: '',
+          groupName: '云服务器',
+          remark: '',
+          isPinned: false,
+          updatedAt: 3000
+        }
+      ];
+      const defaultSorted: HostItem[] = sortHostsForCommandPicker(sampleHosts, 0);
+      expect(defaultSorted[0].id).assertEqual(3);
+      expect(defaultSorted[1].id).assertEqual(2);
+      expect(defaultSorted[2].id).assertEqual(1);
+
+      const withLastSandbox: HostItem[] = sortHostsForCommandPicker(sampleHosts, 2);
+      expect(withLastSandbox[0].id).assertEqual(2);
+      expect(withLastSandbox[1].id).assertEqual(3);
+      expect(withLastSandbox[2].id).assertEqual(1);
     });
   });
 }

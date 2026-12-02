@@ -42,7 +42,7 @@ import { RemoteFileItem, SftpActionResult, SftpReadResult } from '../model/SftpM
 import { ITerminalTransport, TransportCallbacks } from './ITerminalTransport';
 import { NativeSshTransport } from './NativeSshTransport';
 
-const MAX_LOCAL_TEXT_BYTES: number = 256 * 1024;
+const MAX_LOCAL_TEXT_BYTES: number = 512 * 1024;
 const ANSI_CYAN: string = '\x1b[36m';
 const ANSI_GREEN: string = '\x1b[32m';
 const ANSI_YELLOW: string = '\x1b[33m';
@@ -968,26 +968,50 @@ export class LocalShellTransport implements ITerminalTransport {
     }
     let host: string = rawTarget;
     let port: number = 443;
-    const colonIdx: number = rawTarget.lastIndexOf(':');
-    if (colonIdx > 0 && /^\d+$/.test(rawTarget.substring(colonIdx + 1))) {
-      host = rawTarget.substring(0, colonIdx);
-      const parsedPort: number = parseInt(rawTarget.substring(colonIdx + 1), 10);
-      if (parsedPort >= 1 && parsedPort <= 65535) {
-        port = parsedPort;
+    if (rawTarget.startsWith('[')) {
+      const closeIdx: number = rawTarget.indexOf(']');
+      if (closeIdx > 1) {
+        host = rawTarget.substring(1, closeIdx);
+        const rest: string = rawTarget.substring(closeIdx + 1);
+        if (rest.startsWith(':') && /^\d+$/.test(rest.substring(1))) {
+          const parsedPort: number = parseInt(rest.substring(1), 10);
+          if (parsedPort >= 1 && parsedPort <= 65535) {
+            port = parsedPort;
+          }
+        }
       }
-    } else if (args.length >= 2 && /^\d+$/.test(args[1])) {
+    } else {
+      const firstColon: number = rawTarget.indexOf(':');
+      const lastColon: number = rawTarget.lastIndexOf(':');
+      if (firstColon > 0 && firstColon === lastColon && /^\d+$/.test(rawTarget.substring(lastColon + 1))) {
+        host = rawTarget.substring(0, lastColon);
+        const parsedPort: number = parseInt(rawTarget.substring(lastColon + 1), 10);
+        if (parsedPort >= 1 && parsedPort <= 65535) {
+          port = parsedPort;
+        }
+      } else if (args.length >= 2 && /^\d+$/.test(args[1])) {
+        const posPort: number = parseInt(args[1], 10);
+        if (posPort >= 1 && posPort <= 65535) {
+          port = posPort;
+        }
+      }
+    }
+    if (rawTarget.startsWith('[') && args.length >= 2 && /^\d+$/.test(args[1])) {
       const posPort: number = parseInt(args[1], 10);
       if (posPort >= 1 && posPort <= 65535) {
         port = posPort;
       }
     }
 
+    const isIpv6Literal: boolean = host.includes(':');
+    const addrFamily: number = isIpv6Literal ? 2 : 1;
+    const bindAddr: string = isIpv6Literal ? '::' : '0.0.0.0';
     const tls: socket.TLSSocket = socket.constructTLSSocketInstance();
     const startMs: number = Date.now();
     try {
-      await tls.bind({ address: '0.0.0.0', port: 0, family: 1 });
+      await tls.bind({ address: bindAddr, port: 0, family: addrFamily });
       await tls.connect({
-        address: { address: host, port: port, family: 1 },
+        address: { address: host, port: port, family: addrFamily },
         secureOptions: {},
         skipRemoteValidation: true,
         timeout: 6000
@@ -1335,6 +1359,40 @@ export class LocalShellTransport implements ITerminalTransport {
     }
   }
 
+  private isDiskFileBinary(diskPath: string): boolean {
+    let f: fileIo.File | null = null;
+    try {
+      f = fileIo.openSync(diskPath, fileIo.OpenMode.READ_ONLY);
+      const sampleBuf: ArrayBuffer = new ArrayBuffer(8192);
+      const readLen: number = fileIo.readSync(f.fd, sampleBuf);
+      if (readLen <= 0) {
+        return false;
+      }
+      const bytes: Uint8Array = new Uint8Array(sampleBuf, 0, readLen);
+      let suspectCount: number = 0;
+      for (let i = 0; i < bytes.length; i++) {
+        const ch: number = bytes[i];
+        if (ch === 0x00) {
+          return true;
+        }
+        if (ch < 0x09 || (ch >= 0x0E && ch <= 0x1F && ch !== 0x1B)) {
+          suspectCount += 1;
+        }
+      }
+      return (suspectCount * 10) > bytes.length;
+    } catch (_err) {
+      return false;
+    } finally {
+      if (f !== null) {
+        try {
+          fileIo.closeSync(f);
+        } catch (_closeErr) {
+          // Ignore close error
+        }
+      }
+    }
+  }
+
   private readSandboxTextOrError(sandboxPath: string): string {
     const diskPath: string = this.toDiskPath(sandboxPath);
     try {
@@ -1346,7 +1404,10 @@ export class LocalShellTransport implements ITerminalTransport {
         return `cat: ${sandboxPath}: Is a directory`;
       }
       if (st.size > MAX_LOCAL_TEXT_BYTES) {
-        return `文件过大 (${formatBytes(st.size)})，超过 256KB 终端预览上限`;
+        return `文件过大 (${formatBytes(st.size)})，超过 512KB 终端预览上限`;
+      }
+      if (this.isDiskFileBinary(diskPath)) {
+        return `cat: ${sandboxPath}: 检测到二进制文件，暂不支持文本预览`;
       }
       return fileIo.readTextSync(diskPath);
     } catch (err) {
@@ -1844,7 +1905,10 @@ export class LocalShellTransport implements ITerminalTransport {
         return { ok: false, content: '', error: '目标为目录，无法按文本打开' };
       }
       if (st.size > MAX_LOCAL_TEXT_BYTES) {
-        return { ok: false, content: '', error: '文件超过 256KB 文本预览限制' };
+        return { ok: false, content: '', error: '文件超过 512KB 文本预览限制，请使用「导出」查看' };
+      }
+      if (this.isDiskFileBinary(diskPath)) {
+        return { ok: false, content: '', error: '检测到二进制文件，暂不支持在线文本编辑，请使用「导出」查看' };
       }
       return { ok: true, content: fileIo.readTextSync(diskPath), error: '' };
     } catch (err) {

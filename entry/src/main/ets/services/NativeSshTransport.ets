@@ -1,7 +1,8 @@
 import sshNative, {
   NativeHostConfig,
   NativeProbeResult,
-  NativeSftpEntry
+  NativeSftpEntry,
+  NativeSftpListResult
 } from 'libopspocket_ssh.so';
 import { formatErrorMessage } from '../common/Utils';
 import { PrefsHelper } from '../database/PrefsHelper';
@@ -13,6 +14,11 @@ export interface SftpTransferResult {
   ok: boolean;
   bytes: number;
   error: string;
+}
+
+export interface SftpListWithPathResult {
+  resolvedPath: string;
+  entries: RemoteFileItem[];
 }
 
 export class NativeSshTransport implements ITerminalTransport {
@@ -157,6 +163,19 @@ export class NativeSshTransport implements ITerminalTransport {
   async listDir(host: HostItem, path: string): Promise<RemoteFileItem[]> {
     const target: string = path.trim() === '' ? '/' : path.trim();
     const rawList: NativeSftpEntry[] = await sshNative.sftpListDir(NativeSshTransport.buildConfig(host), target);
+    return NativeSshTransport.mapSftpEntries(rawList);
+  }
+
+  static async listDirWithPath(host: HostItem, path: string): Promise<SftpListWithPathResult> {
+    const target: string = path.trim() === '' ? '~' : path.trim();
+    const rawRes: NativeSftpListResult = await sshNative.sftpListDirResolved(NativeSshTransport.buildConfig(host), target);
+    return {
+      resolvedPath: rawRes.resolvedPath !== '' ? rawRes.resolvedPath : '/',
+      entries: NativeSshTransport.mapSftpEntries(rawRes.entries)
+    };
+  }
+
+  private static mapSftpEntries(rawList: NativeSftpEntry[]): RemoteFileItem[] {
     const items: RemoteFileItem[] = [];
     for (let i = 0; i < rawList.length; i++) {
       const e: NativeSftpEntry = rawList[i];

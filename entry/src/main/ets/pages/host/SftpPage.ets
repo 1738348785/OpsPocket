@@ -11,7 +11,7 @@ import { RemoteFileItem, SftpActionResult, SftpReadResult } from '../../model/Sf
 import { ITerminalTransport } from '../../services/ITerminalTransport';
 import { LocalShellTransport } from '../../services/LocalShellTransport';
 import { MockShellTransport } from '../../services/MockShellTransport';
-import { NativeSshTransport, SftpTransferResult } from '../../services/NativeSshTransport';
+import { NativeSshTransport, SftpListWithPathResult, SftpTransferResult } from '../../services/NativeSshTransport';
 import { SshTransportFactory } from '../../services/SshTransportFactory';
 import { EmptyStateView, ErrorRetryView, LoadingStateView } from '../../components/CommonStateViews';
 import { ConfirmActionDialog } from '../../components/dialogs/CommonDialogs';
@@ -118,7 +118,7 @@ struct SftpPage {
       this.transportDesc = 'Local 应用沙箱真实目录 (~/local_home)';
     } else if (this.host.mode === 'ssh' && sshLive) {
       this.transport = await SshTransportFactory.createLiveSshTransport();
-      this.currentPath = '/';
+      this.currentPath = '~';
       this.isNativeMode = true;
       this.transportDesc = 'SFTP 远程目录';
     } else {
@@ -146,8 +146,15 @@ struct SftpPage {
         this.errorMsg = '模拟 SFTP 目录读取失败，请点击重试或关闭模拟开关。';
         return;
       }
-      const list: RemoteFileItem[] = await this.transport.listDir(this.host, this.currentPath);
-      this.files = list;
+      if (this.isNativeMode) {
+        const res: SftpListWithPathResult = await NativeSshTransport.listDirWithPath(this.host, this.currentPath);
+        this.currentPath = res.resolvedPath;
+        this.files = res.entries;
+        this.recomputeBreadcrumbs();
+      } else {
+        const list: RemoteFileItem[] = await this.transport.listDir(this.host, this.currentPath);
+        this.files = list;
+      }
       this.recomputeFilteredFiles();
     } catch (err) {
       this.hasError = true;
@@ -159,6 +166,10 @@ struct SftpPage {
   }
 
   private recomputeBreadcrumbs(): void {
+    if (this.currentPath === '~') {
+      this.breadcrumbs = [{ label: '~', targetPath: '~' }];
+      return;
+    }
     const segs: BreadcrumbSegment[] = [{ label: '/', targetPath: '/' }];
     if (this.currentPath === '/') {
       this.breadcrumbs = segs;
@@ -203,7 +214,7 @@ struct SftpPage {
   }
 
   private goParentDir(): void {
-    if (this.currentPath === '/') {
+    if (this.currentPath === '/' || this.currentPath === '~') {
       return;
     }
     const idx: number = this.currentPath.lastIndexOf('/');
@@ -228,6 +239,7 @@ struct SftpPage {
         onDiagnose: (diagContent: string) => {
           const routeParams: TerminalRouteParams = {
             hostId: this.host.id,
+            hostMode: this.host.mode,
             diagnoseFilePath: path,
             diagnoseContent: diagContent
           };
@@ -249,8 +261,8 @@ struct SftpPage {
       await this.loadDirectory();
       return;
     }
-    if (item.size > 200 * 1024) {
-      showToast('文件超过 200KB 文本预览限制，请在终端查看');
+    if (item.size > 512 * 1024) {
+      showToast('文件超过 512KB 在线文本编辑上限，请使用下载或在终端查看');
       return;
     }
     const readRes: SftpReadResult = await this.transport.readFile(this.host, item.path);
@@ -262,6 +274,10 @@ struct SftpPage {
   }
 
   private openMkdirDialog(): void {
+    if (this.currentPath === '~') {
+      showToast('目录尚未加载完成，请先刷新重试');
+      return;
+    }
     this.mkdirDialog = new CustomDialogController({
       builder: MkdirDialog({
         onConfirm: async (dirName: string) => {
@@ -281,6 +297,10 @@ struct SftpPage {
   }
 
   private openNewFileDialog(): void {
+    if (this.currentPath === '~') {
+      showToast('目录尚未加载完成，请先刷新重试');
+      return;
+    }
     this.newFileDialog = new CustomDialogController({
       builder: NewFileDialog({
         onConfirm: async (fileName: string) => {
@@ -338,6 +358,10 @@ struct SftpPage {
   private async uploadSelectedFile(): Promise<void> {
     if (!this.canBinaryTransfer()) {
       showToast('文件导入仅支持 SSH 远程主机与 Local 本机沙箱');
+      return;
+    }
+    if (this.currentPath === '~') {
+      showToast('目录尚未加载完成，请先刷新重试');
       return;
     }
     if (this.transferStatus !== '') {
@@ -565,12 +589,26 @@ struct SftpPage {
             .height(32)
             .fontSize(11)
             .padding({ left: 10, right: 10 })
-            .enabled(this.currentPath !== '/')
+            .enabled(this.currentPath !== '/' && this.currentPath !== '~')
             .backgroundColor(this.palette().bgCard)
             .fontColor(this.palette().textPrimary)
             .onClick(() => {
               this.goParentDir();
             })
+
+          if (this.isNativeMode) {
+            Button('~')
+              .height(32)
+              .fontSize(12)
+              .fontFamily('monospace')
+              .padding({ left: 9, right: 9 })
+              .backgroundColor(this.palette().bgCard)
+              .fontColor(this.palette().primary)
+              .onClick(() => {
+                this.currentPath = '~';
+                this.loadDirectory();
+              })
+          }
 
           Scroll() {
             Row({ space: 4 }) {

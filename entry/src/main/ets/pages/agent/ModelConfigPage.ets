@@ -6,6 +6,7 @@ import { PrefsHelper } from '../../database/PrefsHelper';
 import { ModelFetchResult, ModelProfileItem, isLocalApiEndpoint } from '../../model/AgentModel';
 import { AgentService } from '../../services/AgentService';
 import { ModelProfileDialog } from '../../components/dialogs/AgentModelDialogs';
+import { ConfirmActionDialog } from '../../components/dialogs/CommonDialogs';
 import { EmptyStateView } from '../../components/CommonStateViews';
 
 @Entry
@@ -22,6 +23,36 @@ struct ModelConfigPage {
   @State modelFilter: string = '';
 
   private dialogController: CustomDialogController | null = null;
+  private deleteDialogController: CustomDialogController | null = null;
+
+  private openDeleteModelDialog(item: ModelProfileItem): void {
+    this.deleteDialogController = new CustomDialogController({
+      builder: ConfirmActionDialog({
+        title: '确认删除模型接口',
+        message: `确定要删除「${item.name}」接口配置（含本地保存的 API Key 与模型缓存）吗？`,
+        confirmLabel: '确认删除',
+        isDanger: true,
+        onConfirm: async () => {
+          const remaining: ModelProfileItem[] = [];
+          for (let i = 0; i < this.models.length; i++) {
+            if (this.models[i].id !== item.id) {
+              remaining.push(this.models[i]);
+            }
+          }
+          await PrefsHelper.getInstance().saveModels(remaining);
+          if (this.activeModelId === item.id) {
+            const nextId: string = remaining.length > 0 ? remaining[0].id : '';
+            await PrefsHelper.getInstance().setActiveModelId(nextId);
+            this.activeModelId = nextId;
+          }
+          this.models = remaining;
+          showToast(`已删除 ${item.name}`);
+        }
+      }),
+      autoCancel: true
+    });
+    this.deleteDialogController.open();
+  }
 
   private palette(): ThemePalette {
     return getPalette(this.isDark);
@@ -347,21 +378,8 @@ struct ModelConfigPage {
                   .fontSize(12)
                   .backgroundColor(this.palette().dangerBg)
                   .fontColor(AppColors.DANGER)
-                  .onClick(async () => {
-                    const remaining: ModelProfileItem[] = [];
-                    for (let i = 0; i < this.models.length; i++) {
-                      if (this.models[i].id !== item.id) {
-                        remaining.push(this.models[i]);
-                      }
-                    }
-                    await PrefsHelper.getInstance().saveModels(remaining);
-                    if (this.activeModelId === item.id) {
-                      const nextId: string = remaining.length > 0 ? remaining[0].id : '';
-                      await PrefsHelper.getInstance().setActiveModelId(nextId);
-                      this.activeModelId = nextId;
-                    }
-                    this.models = remaining;
-                    showToast(`已删除 ${item.name}`);
+                  .onClick(() => {
+                    this.openDeleteModelDialog(item);
                   })
               }
 
